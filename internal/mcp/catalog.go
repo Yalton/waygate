@@ -22,12 +22,16 @@ type NamespaceCatalog struct {
 // tools, filtered by vk's namespace allowlist. If refresh is true, tool caches
 // are refreshed before building the catalog.
 func (s *Switchboard) Catalog(ctx context.Context, vk *config.VirtualKey, refresh bool) []NamespaceCatalog {
-	out := make([]NamespaceCatalog, 0, len(s.order))
-	for _, ns := range s.order {
+	namespaces := s.Namespaces()
+	out := make([]NamespaceCatalog, 0, len(namespaces))
+	for _, ns := range namespaces {
 		if !NamespaceAllowed(vk, ns) {
 			continue
 		}
-		entry := s.entries[ns]
+		entry, ok := s.getEntry(ns)
+		if !ok {
+			continue
+		}
 
 		if refresh {
 			_, _ = s.fetchToolsForNamespace(ctx, ns, true)

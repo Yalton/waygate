@@ -18,6 +18,7 @@ import (
 	"github.com/waygate-ai/waygate/internal/mcp"
 	"github.com/waygate-ai/waygate/internal/router"
 	"github.com/waygate-ai/waygate/internal/server"
+	"github.com/waygate-ai/waygate/internal/state"
 )
 
 func main() {
@@ -35,6 +36,18 @@ func main() {
 		if err := runClientConfig(os.Args[2:]); err != nil {
 			log.Fatalf("waygate client-config: %v", err)
 		}
+	case "mcp":
+		if err := cli.RunMCPCommand(os.Args[2:], os.Stdout); err != nil {
+			log.Fatalf("waygate mcp: %v", err)
+		}
+	case "role":
+		if err := cli.RunRoleCommand(os.Args[2:], os.Stdout); err != nil {
+			log.Fatalf("waygate role: %v", err)
+		}
+	case "provider":
+		if err := cli.RunProviderCommand(os.Args[2:], os.Stdout); err != nil {
+			log.Fatalf("waygate provider: %v", err)
+		}
 	case "help", "-h", "--help":
 		printUsage()
 	default:
@@ -50,17 +63,25 @@ func printUsage() {
 Usage:
   waygate serve [flags]
   waygate client-config [flags]
+  waygate mcp <list|add|remove|test> [flags]
+  waygate role <list|set|remove> [flags]
+  waygate provider <list|set|remove> [flags]
 
 Flags (serve):
   --config string        Path to YAML config file (default: WAYGATE_CONFIG or "waygate.yaml")
   --listen string        Override listen address from config (e.g. "0.0.0.0:8900")
+  --state-file string    Override persistent JSON state overlay path (default: WAYGATE_STATE_FILE)
 
 Flags (client-config):
   --client string        Target client: claude|codex|antigravity|opencode|hermes|chezmoi
   --url string           Waygate base URL (default: WAYGATE_URL or "http://127.0.0.1:8900")
   --token string         Waygate virtual bearer key (default: "${WAYGATE_API_KEY}")
   --model string         Primary model role alias (default: "deep")
-  --small-model string   Fast/small model role alias (default: "fast")`)
+  --small-model string   Fast/small model role alias (default: "fast")
+
+Flags (mcp / role / provider):
+  --url string           Live Waygate URL (default: WAYGATE_URL or "http://127.0.0.1:8900")
+  --admin-token string   Admin token (default: WAYGATE_ADMIN_TOKEN)`)
 }
 
 func runClientConfig(args []string) error {
@@ -104,17 +125,27 @@ func runServe(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	configPath := fs.String("config", defaultConfig, "Path to Waygate YAML config file")
 	listenOverride := fs.String("listen", "", "Override HTTP listen address")
+	stateFileOverride := fs.String("state-file", "", "Override persistent state overlay file path")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
-	cfg, err := config.Load(*configPath)
+	seedCfg, err := config.Load(*configPath)
 	if err != nil {
 		return err
 	}
 	if *listenOverride != "" {
-		cfg.Server.Listen = *listenOverride
+		seedCfg.Server.Listen = *listenOverride
 	}
+	if *stateFileOverride != "" {
+		seedCfg.Server.StateFile = *stateFileOverride
+	}
+
+	st, err := state.NewStore(seedCfg, seedCfg.Server.StateFile)
+	if err != nil {
+		return err
+	}
+	cfg := st.EffectiveConfig()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -146,7 +177,7 @@ func runServe(args []string) error {
 	})
 	tracker.StartProbes(ctx)
 
-	srv := server.New(r, server.WithSwitchboard(sb), server.WithHealthTracker(tracker))
+	srv := server.New(r, server.WithSwitchboard(sb), server.WithHealthTracker(tracker), server.WithStateStore(st))
 	httpServer := &http.Server{
 		Addr:              cfg.Server.Listen,
 		Handler:           srv.Handler(),

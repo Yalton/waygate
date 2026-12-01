@@ -47,9 +47,11 @@ func TestStatusUIRendersRolesNamespacesAndHealth(t *testing.T) {
 	defer sb.Close()
 
 	h := Handler(DataProvider{
-		Config:      cfg,
-		Switchboard: sb,
-		Health:      tr,
+		Config:       cfg,
+		Switchboard:  sb,
+		Health:       tr,
+		AdminEnabled: func() bool { return true },
+		IsAdmin:      func(*http.Request) bool { return true },
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/ui", nil)
@@ -65,6 +67,11 @@ func TestStatusUIRendersRolesNamespacesAndHealth(t *testing.T) {
 	body := rec.Body.String()
 	for _, want := range []string{
 		"Waygate",
+		"Admin Unlocked",
+		"+ Add MCP Server",
+		"+ Add Role",
+		"+ Add Provider",
+		"Test Connection",
 		"local-fast",
 		"local/qwen3-8b",
 		"fail-fast",

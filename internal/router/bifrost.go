@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -41,12 +42,19 @@ func requestHeadersFromContext(ctx context.Context) http.Header {
 // ErrUnknownRole is returned when a requested model/role is not registered.
 var ErrUnknownRole = errors.New("unknown model role")
 
+type routerState struct {
+	cfg    *config.Config
+	client *bifrost.Bifrost
+	wg     sync.WaitGroup
+}
+
 // Router wraps a maximhq/bifrost core instance and translates Waygate role
 // aliases, fail-fast policies, default request parameters, and priority-header
-// bearer keys into Bifrost requests.
+// bearer keys into Bifrost requests. It supports zero-downtime Reload without
+// interrupting in-flight requests or SSE streams.
 type Router struct {
-	cfg      *config.Config
-	client   *bifrost.Bifrost
+	mu       sync.RWMutex
+	state    *routerState
 	started  time.Time
 	ready    atomic.Bool
 	observer func(provider string, err error)
@@ -55,18 +63,23 @@ type Router struct {
 // SetObserver registers an optional callback invoked after each upstream model
 // provider call (used for rolling health tracking and webhooks).
 func (r *Router) SetObserver(fn func(provider string, err error)) {
+	r.mu.Lock()
 	r.observer = fn
+	r.mu.Unlock()
 }
 
 func (r *Router) observe(provider string, bErr *schemas.BifrostError) {
-	if r.observer == nil {
+	r.mu.RLock()
+	fn := r.observer
+	r.mu.RUnlock()
+	if fn == nil {
 		return
 	}
 	if bErr != nil {
-		r.observer(provider, errors.New(bErr.GetErrorString()))
+		fn(provider, errors.New(bErr.GetErrorString()))
 		return
 	}
-	r.observer(provider, nil)
+	fn(provider, nil)
 }
 
 // New initializes a Bifrost core client backed by cfg.
@@ -74,27 +87,85 @@ func New(ctx context.Context, cfg *config.Config) (*Router, error) {
 	if cfg == nil {
 		return nil, errors.New("config is required")
 	}
-	acc := &waygateAccount{cfg: cfg}
-	client, err := bifrost.Init(ctx, schemas.BifrostConfig{
-		Account: acc,
-	})
+	st, err := buildRouterState(ctx, cfg)
 	if err != nil {
-		return nil, fmt.Errorf("init bifrost: %w", err)
+		return nil, err
 	}
 	r := &Router{
-		cfg:     cfg,
-		client:  client,
+		state:   st,
 		started: time.Now(),
 	}
 	r.ready.Store(len(cfg.Roles) > 0 && len(cfg.Providers) > 0)
 	return r, nil
 }
 
+func buildRouterState(ctx context.Context, cfg *config.Config) (*routerState, error) {
+	cloned := cfg.Clone()
+	acc := &waygateAccount{cfg: cloned}
+	client, err := bifrost.Init(ctx, schemas.BifrostConfig{
+		Account: acc,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("init bifrost: %w", err)
+	}
+	return &routerState{
+		cfg:    cloned,
+		client: client,
+	}, nil
+}
+
+// Reload atomically swaps the active Bifrost client and role table to newCfg.
+// Any in-flight requests or SSE streams finish cleanly on the previous client
+// before it is shut down.
+func (r *Router) Reload(ctx context.Context, newCfg *config.Config) error {
+	if newCfg == nil {
+		return errors.New("config is required")
+	}
+	next, err := buildRouterState(ctx, newCfg)
+	if err != nil {
+		return err
+	}
+
+	r.mu.Lock()
+	old := r.state
+	r.state = next
+	r.mu.Unlock()
+
+	r.ready.Store(len(newCfg.Roles) > 0 && len(newCfg.Providers) > 0)
+
+	if old != nil && old.client != nil {
+		go func(prev *routerState) {
+			prev.wg.Wait()
+			prev.client.Shutdown()
+		}(old)
+	}
+	return nil
+}
+
+func (r *Router) acquireState() (*routerState, func()) {
+	r.mu.RLock()
+	st := r.state
+	if st != nil {
+		st.wg.Add(1)
+	}
+	r.mu.RUnlock()
+	return st, func() {
+		if st != nil {
+			st.wg.Done()
+		}
+	}
+}
+
 // Shutdown cleanly shuts down the underlying Bifrost engine.
 func (r *Router) Shutdown() {
 	r.ready.Store(false)
-	if r.client != nil {
-		r.client.Shutdown()
+	r.mu.Lock()
+	st := r.state
+	r.state = nil
+	r.mu.Unlock()
+	if st != nil && st.client != nil {
+		st.wg.Wait()
+		st.client.Shutdown()
 	}
 }
 
@@ -103,9 +174,14 @@ func (r *Router) Ready() bool {
 	return r.ready.Load()
 }
 
-// Config returns the active configuration (read-only).
+// Config returns the active configuration snapshot (read-only).
 func (r *Router) Config() *config.Config {
-	return r.cfg
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r.state == nil {
+		return nil
+	}
+	return r.state.cfg
 }
 
 // ModelInfo matches an entry in OpenAI's GET /v1/models response.
@@ -126,8 +202,12 @@ type ModelList struct {
 // ListModels returns the registered role aliases sorted by ID, optionally
 // filtered by allowFn.
 func (r *Router) ListModels(allowFn func(role string) bool) ModelList {
-	names := make([]string, 0, len(r.cfg.Roles))
-	for name := range r.cfg.Roles {
+	cfg := r.Config()
+	if cfg == nil {
+		return ModelList{Object: "list", Data: []ModelInfo{}}
+	}
+	names := make([]string, 0, len(cfg.Roles))
+	for name := range cfg.Roles {
 		if allowFn == nil || allowFn(name) {
 			names = append(names, name)
 		}
@@ -137,7 +217,7 @@ func (r *Router) ListModels(allowFn func(role string) bool) ModelList {
 	created := r.started.Unix()
 	data := make([]ModelInfo, 0, len(names))
 	for _, name := range names {
-		role := r.cfg.Roles[name]
+		role := cfg.Roles[name]
 		data = append(data, ModelInfo{
 			ID:          name,
 			Object:      "model",
@@ -154,7 +234,11 @@ func (r *Router) ListModels(allowFn func(role string) bool) ModelList {
 
 // ResolveRole looks up a configured role by name.
 func (r *Router) ResolveRole(name string) (config.RoleConfig, bool) {
-	role, ok := r.cfg.Roles[name]
+	cfg := r.Config()
+	if cfg == nil {
+		return config.RoleConfig{}, false
+	}
+	role, ok := cfg.Roles[name]
 	return role, ok
 }
 
@@ -264,14 +348,16 @@ func newBifrostContext(ctx context.Context, headers http.Header, timeoutSeconds 
 	return bctx, cancel
 }
 
-func (r *Router) observeStream(provider string, in chan *schemas.BifrostStreamChunk, cancel context.CancelFunc) chan *schemas.BifrostStreamChunk {
+func (r *Router) observeStream(provider string, in chan *schemas.BifrostStreamChunk, cancel context.CancelFunc, release func()) chan *schemas.BifrostStreamChunk {
 	if in == nil {
 		cancel()
+		release()
 		return nil
 	}
 	out := make(chan *schemas.BifrostStreamChunk)
 	go func() {
 		defer close(out)
+		defer release()
 		defer cancel()
 		var streamErr *schemas.BifrostError
 		for chunk := range in {
@@ -288,13 +374,18 @@ func (r *Router) observeStream(provider string, in chan *schemas.BifrostStreamCh
 // ChatCompletion executes a non-streaming OpenAI /v1/chat/completions request
 // through Bifrost for the requested role alias.
 func (r *Router) ChatCompletion(ctx context.Context, rawBody []byte, headers http.Header) (*schemas.BifrostChatResponse, *schemas.BifrostError, error) {
-	req, roleName, roleCfg, err := r.prepareOpenAIChatRequest(ctx, rawBody)
+	st, release := r.acquireState()
+	defer release()
+	if st == nil {
+		return nil, nil, errors.New("router is shut down")
+	}
+	req, roleName, roleCfg, err := prepareOpenAIChatRequest(ctx, st.cfg, rawBody)
 	if err != nil {
 		return nil, nil, err
 	}
 	bctx, cancel := newBifrostContext(ctx, headers, roleCfg.TimeoutSeconds)
 	defer cancel()
-	resp, bErr := r.client.ChatCompletionRequest(bctx, req)
+	resp, bErr := st.client.ChatCompletionRequest(bctx, req)
 	r.observe(string(req.Provider), bErr)
 	if bErr != nil {
 		return nil, bErr, nil
@@ -308,26 +399,33 @@ func (r *Router) ChatCompletion(ctx context.Context, rawBody []byte, headers htt
 // ChatCompletionStream executes a streaming OpenAI /v1/chat/completions request
 // through Bifrost for the requested role alias.
 func (r *Router) ChatCompletionStream(ctx context.Context, rawBody []byte, headers http.Header) (chan *schemas.BifrostStreamChunk, *schemas.BifrostError, error) {
-	req, _, roleCfg, err := r.prepareOpenAIChatRequest(ctx, rawBody)
+	st, release := r.acquireState()
+	if st == nil {
+		release()
+		return nil, nil, errors.New("router is shut down")
+	}
+	req, _, roleCfg, err := prepareOpenAIChatRequest(ctx, st.cfg, rawBody)
 	if err != nil {
+		release()
 		return nil, nil, err
 	}
 	bctx, cancel := newBifrostContext(ctx, headers, roleCfg.TimeoutSeconds)
-	ch, bErr := r.client.ChatCompletionStreamRequest(bctx, req)
+	ch, bErr := st.client.ChatCompletionStreamRequest(bctx, req)
 	if bErr != nil {
 		cancel()
+		release()
 		r.observe(string(req.Provider), bErr)
 		return nil, bErr, nil
 	}
-	return r.observeStream(string(req.Provider), ch, cancel), nil, nil
+	return r.observeStream(string(req.Provider), ch, cancel, release), nil, nil
 }
 
-func (r *Router) prepareOpenAIChatRequest(ctx context.Context, rawBody []byte) (*schemas.BifrostChatRequest, string, config.RoleConfig, error) {
+func prepareOpenAIChatRequest(ctx context.Context, cfg *config.Config, rawBody []byte) (*schemas.BifrostChatRequest, string, config.RoleConfig, error) {
 	roleName, err := extractModel(rawBody)
 	if err != nil {
 		return nil, "", config.RoleConfig{}, err
 	}
-	role, ok := r.cfg.Roles[roleName]
+	role, ok := cfg.Roles[roleName]
 	if !ok {
 		return nil, "", config.RoleConfig{}, fmt.Errorf("%w: %q", ErrUnknownRole, roleName)
 	}
@@ -401,13 +499,18 @@ func isStandardOpenAIChatField(k string) bool {
 // Messages executes a non-streaming Anthropic /v1/messages request through
 // Bifrost for the requested role alias.
 func (r *Router) Messages(ctx context.Context, rawBody []byte, headers http.Header) (*anthropic.AnthropicMessageResponse, *schemas.BifrostError, error) {
-	req, roleName, roleCfg, err := r.prepareAnthropicRequest(ctx, rawBody)
+	st, release := r.acquireState()
+	defer release()
+	if st == nil {
+		return nil, nil, errors.New("router is shut down")
+	}
+	req, roleName, roleCfg, err := prepareAnthropicRequest(ctx, st.cfg, rawBody)
 	if err != nil {
 		return nil, nil, err
 	}
 	bctx, cancel := newBifrostContext(ctx, headers, roleCfg.TimeoutSeconds)
 	defer cancel()
-	resp, bErr := r.client.ChatCompletionRequest(bctx, req)
+	resp, bErr := st.client.ChatCompletionRequest(bctx, req)
 	r.observe(string(req.Provider), bErr)
 	if bErr != nil {
 		return nil, bErr, nil
@@ -422,26 +525,33 @@ func (r *Router) Messages(ctx context.Context, rawBody []byte, headers http.Head
 // MessagesStream executes a streaming Anthropic /v1/messages request through
 // Bifrost for the requested role alias.
 func (r *Router) MessagesStream(ctx context.Context, rawBody []byte, headers http.Header) (chan *schemas.BifrostStreamChunk, *schemas.BifrostError, error) {
-	req, _, roleCfg, err := r.prepareAnthropicRequest(ctx, rawBody)
+	st, release := r.acquireState()
+	if st == nil {
+		release()
+		return nil, nil, errors.New("router is shut down")
+	}
+	req, _, roleCfg, err := prepareAnthropicRequest(ctx, st.cfg, rawBody)
 	if err != nil {
+		release()
 		return nil, nil, err
 	}
 	bctx, cancel := newBifrostContext(ctx, headers, roleCfg.TimeoutSeconds)
-	ch, bErr := r.client.ChatCompletionStreamRequest(bctx, req)
+	ch, bErr := st.client.ChatCompletionStreamRequest(bctx, req)
 	if bErr != nil {
 		cancel()
+		release()
 		r.observe(string(req.Provider), bErr)
 		return nil, bErr, nil
 	}
-	return r.observeStream(string(req.Provider), ch, cancel), nil, nil
+	return r.observeStream(string(req.Provider), ch, cancel, release), nil, nil
 }
 
-func (r *Router) prepareAnthropicRequest(ctx context.Context, rawBody []byte) (*schemas.BifrostChatRequest, string, config.RoleConfig, error) {
+func prepareAnthropicRequest(ctx context.Context, cfg *config.Config, rawBody []byte) (*schemas.BifrostChatRequest, string, config.RoleConfig, error) {
 	roleName, err := extractModel(rawBody)
 	if err != nil {
 		return nil, "", config.RoleConfig{}, err
 	}
-	role, ok := r.cfg.Roles[roleName]
+	role, ok := cfg.Roles[roleName]
 	if !ok {
 		return nil, "", config.RoleConfig{}, fmt.Errorf("%w: %q", ErrUnknownRole, roleName)
 	}
@@ -477,11 +587,16 @@ func (r *Router) prepareAnthropicRequest(ctx context.Context, rawBody []byte) (*
 // Embeddings executes an OpenAI /v1/embeddings request through Bifrost for the
 // requested role alias.
 func (r *Router) Embeddings(ctx context.Context, rawBody []byte, headers http.Header) (*schemas.BifrostEmbeddingResponse, *schemas.BifrostError, error) {
+	st, release := r.acquireState()
+	defer release()
+	if st == nil {
+		return nil, nil, errors.New("router is shut down")
+	}
 	roleName, err := extractModel(rawBody)
 	if err != nil {
 		return nil, nil, err
 	}
-	role, ok := r.cfg.Roles[roleName]
+	role, ok := st.cfg.Roles[roleName]
 	if !ok {
 		return nil, nil, fmt.Errorf("%w: %q", ErrUnknownRole, roleName)
 	}
@@ -506,7 +621,7 @@ func (r *Router) Embeddings(ctx context.Context, rawBody []byte, headers http.He
 	bifrostReq.Model = role.Model
 	bifrostReq.Fallbacks = buildFallbacks(role)
 
-	resp, bErr := r.client.EmbeddingRequest(bctx, bifrostReq)
+	resp, bErr := st.client.EmbeddingRequest(bctx, bifrostReq)
 	r.observe(string(bifrostReq.Provider), bErr)
 	if bErr != nil {
 		return nil, bErr, nil

@@ -3,11 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Waygate Status</title>
+  <title>Waygate Control Panel</title>
   <style>
     :root {
       --bg: #0f172a;
       --panel: #1e293b;
+      --panel-2: #162033;
       --border: #334155;
       --text: #e2e8f0;
       --muted: #94a3b8;
@@ -15,6 +16,7 @@
       --warn: #f59e0b;
       --err: #ef4444;
       --accent: #38bdf8;
+      --accent-hover: #0ea5e9;
     }
     * { box-sizing: border-box; }
     body {
@@ -25,62 +27,167 @@
       color: var(--text);
       line-height: 1.5;
     }
-    .container { max-width: 1100px; margin: 0 auto; }
+    .container { max-width: 1180px; margin: 0 auto; }
     header {
       display: flex;
+      flex-wrap: wrap;
       justify-content: space-between;
-      align-items: baseline;
+      align-items: center;
+      gap: 12px;
       border-bottom: 1px solid var(--border);
-      padding-bottom: 12px;
+      padding-bottom: 14px;
       margin-bottom: 24px;
     }
-    h1 { margin: 0; font-size: 1.5rem; letter-spacing: 0.02em; }
-    .subtitle { color: var(--muted); font-size: 0.9rem; }
+    h1 { margin: 0; font-size: 1.55rem; letter-spacing: 0.02em; }
+    .subtitle { color: var(--muted); font-size: 0.88rem; }
+    .auth-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .cards {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
       gap: 12px;
       margin-bottom: 24px;
     }
     .card {
       background: var(--panel);
       border: 1px solid var(--border);
-      border-radius: 8px;
+      border-radius: 10px;
       padding: 14px 16px;
     }
-    .card .label { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; }
-    .card .value { font-size: 1.6rem; font-weight: 700; margin-top: 4px; }
+    .card .label { color: var(--muted); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.05em; }
+    .card .value { font-size: 1.65rem; font-weight: 700; margin-top: 4px; }
     section {
       background: var(--panel);
       border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 16px;
+      border-radius: 10px;
+      padding: 16px 18px;
       margin-bottom: 20px;
     }
-    h2 { margin: 0 0 12px 0; font-size: 1.1rem; color: var(--accent); }
-    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
-    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
-    th { color: var(--muted); font-weight: 600; font-size: 0.8rem; text-transform: uppercase; }
+    .section-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+    h2 { margin: 0; font-size: 1.1rem; color: var(--accent); }
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    th { color: var(--muted); font-weight: 600; font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.04em; }
     tr:last-child td { border-bottom: none; }
     code {
-      background: rgba(15, 23, 42, 0.7);
+      background: rgba(15, 23, 42, 0.75);
       padding: 2px 6px;
       border-radius: 4px;
-      font-size: 0.85em;
+      font-size: 0.84em;
     }
     .badge {
       display: inline-block;
       padding: 2px 8px;
       border-radius: 999px;
-      font-size: 0.75rem;
+      font-size: 0.72rem;
       font-weight: 600;
       text-transform: uppercase;
     }
-    .badge-healthy { background: rgba(34, 197, 94, 0.15); color: var(--ok); }
-    .badge-degraded { background: rgba(245, 158, 11, 0.15); color: var(--warn); }
-    .badge-firing { background: rgba(239, 68, 68, 0.15); color: var(--err); }
-    .badge-unknown { background: rgba(148, 163, 184, 0.15); color: var(--muted); }
-    .empty { color: var(--muted); font-style: italic; }
+    .badge-healthy { background: rgba(34, 197, 94, 0.16); color: var(--ok); }
+    .badge-degraded { background: rgba(245, 158, 11, 0.16); color: var(--warn); }
+    .badge-firing { background: rgba(239, 68, 68, 0.16); color: var(--err); }
+    .badge-unknown { background: rgba(148, 163, 184, 0.16); color: var(--muted); }
+    .empty { color: var(--muted); font-style: italic; margin: 8px 0 0; }
+    button, .btn {
+      background: var(--accent);
+      color: #082f49;
+      border: none;
+      border-radius: 6px;
+      padding: 6px 12px;
+      font-size: 0.84rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { background: var(--accent-hover); }
+    button.secondary {
+      background: #334155;
+      color: var(--text);
+    }
+    button.secondary:hover { background: #475569; }
+    button.danger {
+      background: rgba(239, 68, 68, 0.18);
+      color: #fca5a5;
+      border: 1px solid rgba(239, 68, 68, 0.35);
+    }
+    button.danger:hover { background: rgba(239, 68, 68, 0.32); }
+    button.sm { padding: 4px 8px; font-size: 0.78rem; }
+    input, select, textarea {
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 7px 10px;
+      font-size: 0.88rem;
+      font-family: inherit;
+    }
+    input:focus, select:focus, textarea:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+    .actions { display: flex; gap: 6px; flex-wrap: nowrap; }
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      background: var(--panel);
+      border: 1px solid var(--accent);
+      color: var(--text);
+      padding: 10px 16px;
+      border-radius: 8px;
+      font-size: 0.88rem;
+      box-shadow: 0 10px 25px rgba(0,0,0,0.4);
+      display: none;
+      z-index: 100;
+      max-width: 440px;
+    }
+    .toast.err { border-color: var(--err); color: #fecaca; }
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(2, 6, 23, 0.72);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 50;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      width: 100%;
+      max-width: 540px;
+      padding: 20px;
+      box-shadow: 0 20px 50px rgba(0,0,0,0.5);
+    }
+    .modal h3 { margin: 0 0 14px 0; font-size: 1.08rem; color: var(--accent); }
+    .field { margin-bottom: 12px; }
+    .field label { display: block; font-size: 0.8rem; color: var(--muted); margin-bottom: 4px; }
+    .field input[type="text"], .field input[type="password"], .field input[type="number"], .field select, .field textarea {
+      width: 100%;
+    }
+    .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .checkbox-row { display: flex; align-items: center; gap: 8px; font-size: 0.86rem; margin-top: 6px; }
+    .modal-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+    .test-box {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-size: 0.82rem;
+      margin-top: 8px;
+      display: none;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .test-box.ok { border-color: var(--ok); color: #bbf7d0; }
+    .test-box.err { border-color: var(--err); color: #fecaca; }
   </style>
 </head>
 <body>
@@ -88,15 +195,31 @@
     <header>
       <div>
         <h1>Waygate</h1>
-        <div class="subtitle">Role-Based Model Router &amp; Unified MCP Switchboard</div>
+        <div class="subtitle">Live Model Router &amp; Unified MCP Switchboard &middot; {{ .GeneratedAt }}</div>
       </div>
-      <div class="subtitle">Generated {{ .GeneratedAt }}</div>
+      <div class="auth-bar">
+        {{ if .IsAdmin }}
+          <span class="badge badge-healthy">Admin Unlocked</span>
+          <button class="secondary sm" onclick="logoutAdmin()">Sign Out</button>
+        {{ else if .AdminEnabled }}
+          <form onsubmit="loginAdmin(event)" style="display:flex;gap:6px;align-items:center;">
+            <input id="admin-token-input" type="password" placeholder="WAYGATE_ADMIN_TOKEN" required style="width:210px;">
+            <button type="submit" class="sm">Sign In</button>
+          </form>
+        {{ else }}
+          <span class="badge badge-unknown">Read-Only (set WAYGATE_ADMIN_TOKEN)</span>
+        {{ end }}
+      </div>
     </header>
 
     <div class="cards">
       <div class="card">
         <div class="label">Model Roles</div>
         <div class="value">{{ len .Roles }}</div>
+      </div>
+      <div class="card">
+        <div class="label">Providers</div>
+        <div class="value">{{ len .Providers }}</div>
       </div>
       <div class="card">
         <div class="label">MCP Namespaces</div>
@@ -113,43 +236,22 @@
     </div>
 
     <section>
-      <h2>Model Roles (/v1/*)</h2>
-      {{ if .Roles }}
-      <table>
-        <thead>
-          <tr>
-            <th>Role</th>
-            <th>Primary Target</th>
-            <th>Fallback Policy</th>
-            <th>Description</th>
-          </tr>
-        </thead>
-        <tbody>
-          {{ range .Roles }}
-          <tr>
-            <td><code>{{ .Name }}</code></td>
-            <td><code>{{ .Provider }}/{{ .Model }}</code></td>
-            <td>{{ .FallbackSummary }}</td>
-            <td>{{ .Description }}</td>
-          </tr>
-          {{ end }}
-        </tbody>
-      </table>
-      {{ else }}
-      <p class="empty">No model roles configured.</p>
-      {{ end }}
-    </section>
-
-    <section>
-      <h2>MCP Switchboard Namespaces (/mcp)</h2>
+      <div class="section-head">
+        <h2>MCP Switchboard (/mcp)</h2>
+        {{ if .IsAdmin }}
+        <button onclick="openMCPModal()">+ Add MCP Server</button>
+        {{ end }}
+      </div>
       {{ if .Namespaces }}
       <table>
         <thead>
           <tr>
             <th>Namespace</th>
             <th>Transport</th>
-            <th>Cached Tools</th>
+            <th>Endpoint</th>
+            <th>Tools</th>
             <th>Status</th>
+            {{ if .IsAdmin }}<th>Actions</th>{{ end }}
           </tr>
         </thead>
         <tbody>
@@ -157,8 +259,16 @@
           <tr>
             <td><code>{{ .Namespace }}</code></td>
             <td><code>{{ .Transport }}</code></td>
+            <td><code>{{ .Endpoint }}</code>{{ if .HasAuthHeader }} <span class="badge badge-unknown">auth ••••••••</span>{{ end }}</td>
             <td>{{ .ToolCount }}</td>
             <td>{{ if .LastError }}<span class="badge badge-firing">error</span> <code>{{ .LastError }}</code>{{ else }}<span class="badge badge-healthy">ok</span>{{ end }}</td>
+            {{ if $.IsAdmin }}
+            <td class="actions">
+              <button class="secondary sm" onclick="testSavedMCP('{{ .Namespace }}')">Test</button>
+              <button class="secondary sm" onclick="openMCPModal('{{ .Namespace }}','{{ .Transport }}','{{ .Endpoint }}','{{ .Description }}',{{ .HasAuthHeader }},{{ .TimeoutSeconds }})">Edit</button>
+              <button class="danger sm" onclick="deleteMCP('{{ .Namespace }}')">Delete</button>
+            </td>
+            {{ end }}
           </tr>
           {{ end }}
         </tbody>
@@ -169,7 +279,93 @@
     </section>
 
     <section>
-      <h2>Upstream Health</h2>
+      <div class="section-head">
+        <h2>Model Roles (/v1/*)</h2>
+        {{ if .IsAdmin }}
+        <button onclick="openRoleModal()">+ Add Role</button>
+        {{ end }}
+      </div>
+      {{ if .Roles }}
+      <table>
+        <thead>
+          <tr>
+            <th>Role</th>
+            <th>Primary Target</th>
+            <th>Fallback Policy</th>
+            <th>Timeout</th>
+            <th>Description</th>
+            {{ if .IsAdmin }}<th>Actions</th>{{ end }}
+          </tr>
+        </thead>
+        <tbody>
+          {{ range .Roles }}
+          <tr>
+            <td><code>{{ .Name }}</code></td>
+            <td><code>{{ .Provider }}/{{ .Model }}</code></td>
+            <td>{{ .FallbackSummary }}</td>
+            <td>{{ if .TimeoutSeconds }}{{ .TimeoutSeconds }}s{{ else }}default{{ end }}</td>
+            <td>{{ .Description }}</td>
+            {{ if $.IsAdmin }}
+            <td class="actions">
+              <button class="secondary sm" onclick="openRoleModal('{{ .Name }}','{{ .Provider }}','{{ .Model }}',{{ .AllowFallback }},{{ .TimeoutSeconds }},'{{ .Description }}','{{ .ParamsJSON }}')">Edit</button>
+              <button class="danger sm" onclick="deleteRole('{{ .Name }}')">Delete</button>
+            </td>
+            {{ end }}
+          </tr>
+          {{ end }}
+        </tbody>
+      </table>
+      {{ else }}
+      <p class="empty">No model roles configured.</p>
+      {{ end }}
+    </section>
+
+    <section>
+      <div class="section-head">
+        <h2>Model Providers</h2>
+        {{ if .IsAdmin }}
+        <button onclick="openProviderModal()">+ Add Provider</button>
+        {{ end }}
+      </div>
+      {{ if .Providers }}
+      <table>
+        <thead>
+          <tr>
+            <th>Provider</th>
+            <th>Type</th>
+            <th>Base URL</th>
+            <th>Auth</th>
+            <th>Timeout</th>
+            {{ if .IsAdmin }}<th>Actions</th>{{ end }}
+          </tr>
+        </thead>
+        <tbody>
+          {{ range .Providers }}
+          <tr>
+            <td><code>{{ .Name }}</code></td>
+            <td><code>{{ .Type }}</code></td>
+            <td><code>{{ if .BaseURL }}{{ .BaseURL }}{{ else }}(default){{ end }}</code></td>
+            <td>{{ if .Keyless }}<span class="badge badge-unknown">keyless</span>{{ else if .HasAPIKey }}<code>••••••••</code>{{ else }}<span class="badge badge-degraded">unset</span>{{ end }}</td>
+            <td>{{ .TimeoutSeconds }}s</td>
+            {{ if $.IsAdmin }}
+            <td class="actions">
+              <button class="secondary sm" onclick="openProviderModal('{{ .Name }}','{{ .Type }}','{{ .BaseURL }}',{{ .Keyless }},{{ .HasAPIKey }},'{{ .PriorityHeader }}',{{ .TimeoutSeconds }})">Edit</button>
+              <button class="danger sm" onclick="deleteProvider('{{ .Name }}')">Delete</button>
+            </td>
+            {{ end }}
+          </tr>
+          {{ end }}
+        </tbody>
+      </table>
+      {{ else }}
+      <p class="empty">No model providers configured.</p>
+      {{ end }}
+    </section>
+
+    <section>
+      <div class="section-head">
+        <h2>Upstream Health</h2>
+      </div>
       {{ if .Health }}
       <table>
         <thead>
@@ -202,5 +398,378 @@
       {{ end }}
     </section>
   </div>
+
+  <!-- MCP Modal -->
+  <div id="mcp-modal" class="modal-backdrop">
+    <div class="modal">
+      <h3 id="mcp-modal-title">Add MCP Server</h3>
+      <div class="field-row">
+        <div class="field">
+          <label>Namespace</label>
+          <input id="mcp-ns" type="text" placeholder="e.g. docs">
+        </div>
+        <div class="field">
+          <label>Transport</label>
+          <select id="mcp-transport">
+            <option value="http">http (Streamable HTTP)</option>
+            <option value="stdio">stdio (Local Subprocess)</option>
+          </select>
+        </div>
+      </div>
+      <div class="field">
+        <label>URL (for http) or Command (for stdio)</label>
+        <input id="mcp-url" type="text" placeholder="http://127.0.0.1:9100/mcp">
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label>Bearer Token (optional; supports ${ENV_VAR})</label>
+          <input id="mcp-bearer" type="password" placeholder="Leave blank or •••••••• to keep">
+        </div>
+        <div class="field">
+          <label>Timeout (seconds)</label>
+          <input id="mcp-timeout" type="number" value="30">
+        </div>
+      </div>
+      <div class="field">
+        <label>Description</label>
+        <input id="mcp-desc" type="text" placeholder="What tools this MCP provides">
+      </div>
+      <div id="mcp-test-result" class="test-box"></div>
+      <div class="modal-footer">
+        <button class="secondary" type="button" onclick="closeModal('mcp-modal')">Cancel</button>
+        <button class="secondary" type="button" onclick="testDraftMCP()">Test Connection</button>
+        <button type="button" onclick="saveMCP()">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Role Modal -->
+  <div id="role-modal" class="modal-backdrop">
+    <div class="modal">
+      <h3 id="role-modal-title">Add / Edit Model Role</h3>
+      <div class="field-row">
+        <div class="field">
+          <label>Role Name</label>
+          <input id="role-name" type="text" placeholder="e.g. fast, deep, frontier">
+        </div>
+        <div class="field">
+          <label>Provider</label>
+          <select id="role-provider">
+            {{ range .ProviderNames }}
+            <option value="{{ . }}">{{ . }}</option>
+            {{ end }}
+          </select>
+        </div>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label>Upstream Model</label>
+          <input id="role-model" type="text" placeholder="e.g. qwen3-32b">
+        </div>
+        <div class="field">
+          <label>Timeout Override (seconds, 0 = default)</label>
+          <input id="role-timeout" type="number" value="0">
+        </div>
+      </div>
+      <div class="field">
+        <label>Description</label>
+        <input id="role-desc" type="text" placeholder="Optional role description">
+      </div>
+      <div class="field">
+        <label>Default Params JSON (optional)</label>
+        <textarea id="role-params" rows="3" placeholder='{"chat_template_kwargs":{"enable_thinking":false}}'></textarea>
+      </div>
+      <div class="checkbox-row">
+        <input id="role-fallback" type="checkbox" checked>
+        <label for="role-fallback" style="margin:0;color:var(--text);">Allow Fallback (uncheck for fail-fast)</label>
+      </div>
+      <div class="modal-footer">
+        <button class="secondary" type="button" onclick="closeModal('role-modal')">Cancel</button>
+        <button type="button" onclick="saveRole()">Save Role</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Provider Modal -->
+  <div id="provider-modal" class="modal-backdrop">
+    <div class="modal">
+      <h3 id="provider-modal-title">Add / Edit Provider</h3>
+      <div class="field-row">
+        <div class="field">
+          <label>Provider Name</label>
+          <input id="prov-name" type="text" placeholder="e.g. local-llm">
+        </div>
+        <div class="field">
+          <label>Provider Type</label>
+          <select id="prov-type">
+            <option value="openai">openai (OpenAI-compatible)</option>
+            <option value="anthropic">anthropic</option>
+            <option value="openrouter">openrouter</option>
+            <option value="gemini">gemini</option>
+            <option value="ollama">ollama</option>
+          </select>
+        </div>
+      </div>
+      <div class="field">
+        <label>Base URL</label>
+        <input id="prov-url" type="text" placeholder="http://127.0.0.1:8080/v1">
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label>API Key (supports ${ENV_VAR})</label>
+          <input id="prov-key" type="password" placeholder="•••••••• to keep existing">
+        </div>
+        <div class="field">
+          <label>Timeout (seconds)</label>
+          <input id="prov-timeout" type="number" value="120">
+        </div>
+      </div>
+      <div class="field">
+        <label>Priority Header (optional, e.g. X-Priority)</label>
+        <input id="prov-prio" type="text" placeholder="">
+      </div>
+      <div class="checkbox-row">
+        <input id="prov-keyless" type="checkbox">
+        <label for="prov-keyless" style="margin:0;color:var(--text);">Keyless upstream (no API key required)</label>
+      </div>
+      <div class="modal-footer">
+        <button class="secondary" type="button" onclick="closeModal('provider-modal')">Cancel</button>
+        <button type="button" onclick="saveProvider()">Save Provider</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    function showToast(msg, isErr) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.className = 'toast' + (isErr ? ' err' : '');
+      el.style.display = 'block';
+      setTimeout(() => { el.style.display = 'none'; }, 4000);
+    }
+
+    function closeModal(id) {
+      document.getElementById(id).classList.remove('open');
+    }
+
+    async function api(method, path, body) {
+      const opts = { method, headers: {} };
+      if (body !== undefined) {
+        opts.headers['Content-Type'] = 'application/json';
+        opts.body = JSON.stringify(body);
+      }
+      const res = await fetch(path, opts);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error((data.error && data.error.message) || ('HTTP ' + res.status));
+      }
+      return data;
+    }
+
+    async function loginAdmin(e) {
+      e.preventDefault();
+      const token = document.getElementById('admin-token-input').value.trim();
+      try {
+        await api('POST', '/ui/login', { token });
+        location.reload();
+      } catch (err) {
+        showToast('Sign-in failed: ' + err.message, true);
+      }
+    }
+
+    async function logoutAdmin() {
+      await api('POST', '/ui/logout');
+      location.reload();
+    }
+
+    // --- MCP ---
+    function openMCPModal(ns, transport, endpoint, desc, hasAuth, timeout) {
+      document.getElementById('mcp-modal-title').textContent = ns ? ('Edit MCP: ' + ns) : 'Add MCP Server';
+      const nsEl = document.getElementById('mcp-ns');
+      nsEl.value = ns || '';
+      nsEl.disabled = !!ns;
+      document.getElementById('mcp-transport').value = transport || 'http';
+      document.getElementById('mcp-url').value = endpoint || '';
+      document.getElementById('mcp-bearer').value = hasAuth ? '••••••••' : '';
+      document.getElementById('mcp-desc').value = desc || '';
+      document.getElementById('mcp-timeout').value = timeout || 30;
+      const box = document.getElementById('mcp-test-result');
+      box.style.display = 'none';
+      box.textContent = '';
+      document.getElementById('mcp-modal').classList.add('open');
+    }
+
+    function buildMCPPayload() {
+      const transport = document.getElementById('mcp-transport').value;
+      const endpoint = document.getElementById('mcp-url').value.trim();
+      const bearer = document.getElementById('mcp-bearer').value.trim();
+      const desc = document.getElementById('mcp-desc').value.trim();
+      const timeout = parseInt(document.getElementById('mcp-timeout').value, 10) || 30;
+      const payload = { transport, description: desc, timeout_seconds: timeout };
+      if (transport === 'stdio') {
+        const parts = endpoint.split(/\s+/).filter(Boolean);
+        payload.command = parts[0] || '';
+        if (parts.length > 1) payload.args = parts.slice(1);
+      } else {
+        payload.url = endpoint;
+      }
+      if (bearer) {
+        payload.headers = { Authorization: bearer === '••••••••' ? '••••••••' : (bearer.toLowerCase().startsWith('bearer ') ? bearer : 'Bearer ' + bearer) };
+      }
+      return payload;
+    }
+
+    async function testDraftMCP() {
+      const ns = document.getElementById('mcp-ns').value.trim() || 'test';
+      const box = document.getElementById('mcp-test-result');
+      box.className = 'test-box';
+      box.textContent = 'Testing connection...';
+      box.style.display = 'block';
+      try {
+        const res = await api('POST', '/api/v1/admin/mcp/' + encodeURIComponent(ns) + '/test', buildMCPPayload());
+        if (res.ok) {
+          box.className = 'test-box ok';
+          box.textContent = 'Connected! Discovered ' + res.tool_count + ' tools:\n' + (res.tools || []).slice(0, 10).join(', ');
+        } else {
+          box.className = 'test-box err';
+          box.textContent = 'Failed: ' + (res.error || 'unknown error');
+        }
+      } catch (err) {
+        box.className = 'test-box err';
+        box.textContent = 'Error: ' + err.message;
+      }
+    }
+
+    async function testSavedMCP(ns) {
+      try {
+        const res = await api('POST', '/api/v1/admin/mcp/' + encodeURIComponent(ns) + '/test');
+        if (res.ok) {
+          showToast(ns + ': OK (' + res.tool_count + ' tools)');
+        } else {
+          showToast(ns + ': ' + res.error, true);
+        }
+      } catch (err) {
+        showToast('Test failed: ' + err.message, true);
+      }
+    }
+
+    async function saveMCP() {
+      const ns = document.getElementById('mcp-ns').value.trim();
+      if (!ns) return showToast('Namespace is required', true);
+      try {
+        await api('PUT', '/api/v1/admin/mcp/' + encodeURIComponent(ns), buildMCPPayload());
+        location.reload();
+      } catch (err) {
+        showToast('Save failed: ' + err.message, true);
+      }
+    }
+
+    async function deleteMCP(ns) {
+      if (!confirm('Remove MCP namespace "' + ns + '"?')) return;
+      try {
+        await api('DELETE', '/api/v1/admin/mcp/' + encodeURIComponent(ns));
+        location.reload();
+      } catch (err) {
+        showToast('Delete failed: ' + err.message, true);
+      }
+    }
+
+    // --- Roles ---
+    function openRoleModal(name, provider, model, allowFallback, timeout, desc, paramsJSON) {
+      document.getElementById('role-modal-title').textContent = name ? ('Edit Role: ' + name) : 'Add Model Role';
+      const nameEl = document.getElementById('role-name');
+      nameEl.value = name || '';
+      nameEl.disabled = !!name;
+      if (provider) document.getElementById('role-provider').value = provider;
+      document.getElementById('role-model').value = model || '';
+      document.getElementById('role-fallback').checked = name ? !!allowFallback : true;
+      document.getElementById('role-timeout').value = timeout || 0;
+      document.getElementById('role-desc').value = desc || '';
+      document.getElementById('role-params').value = paramsJSON || '';
+      document.getElementById('role-modal').classList.add('open');
+    }
+
+    async function saveRole() {
+      const name = document.getElementById('role-name').value.trim();
+      if (!name) return showToast('Role name is required', true);
+      const payload = {
+        provider: document.getElementById('role-provider').value,
+        model: document.getElementById('role-model').value.trim(),
+        allow_fallback: document.getElementById('role-fallback').checked,
+        timeout_seconds: parseInt(document.getElementById('role-timeout').value, 10) || 0,
+        description: document.getElementById('role-desc').value.trim()
+      };
+      const rawParams = document.getElementById('role-params').value.trim();
+      if (rawParams) {
+        try {
+          payload.params = JSON.parse(rawParams);
+        } catch (err) {
+          return showToast('Invalid Params JSON: ' + err.message, true);
+        }
+      }
+      try {
+        await api('PUT', '/api/v1/admin/roles/' + encodeURIComponent(name), payload);
+        location.reload();
+      } catch (err) {
+        showToast('Save failed: ' + err.message, true);
+      }
+    }
+
+    async function deleteRole(name) {
+      if (!confirm('Remove model role "' + name + '"?')) return;
+      try {
+        await api('DELETE', '/api/v1/admin/roles/' + encodeURIComponent(name));
+        location.reload();
+      } catch (err) {
+        showToast('Delete failed: ' + err.message, true);
+      }
+    }
+
+    // --- Providers ---
+    function openProviderModal(name, type, baseURL, keyless, hasKey, prioHdr, timeout) {
+      document.getElementById('provider-modal-title').textContent = name ? ('Edit Provider: ' + name) : 'Add Provider';
+      const nameEl = document.getElementById('prov-name');
+      nameEl.value = name || '';
+      nameEl.disabled = !!name;
+      document.getElementById('prov-type').value = type || 'openai';
+      document.getElementById('prov-url').value = baseURL || '';
+      document.getElementById('prov-keyless').checked = !!keyless;
+      document.getElementById('prov-key').value = hasKey ? '••••••••' : '';
+      document.getElementById('prov-prio').value = prioHdr || '';
+      document.getElementById('prov-timeout').value = timeout || 120;
+      document.getElementById('provider-modal').classList.add('open');
+    }
+
+    async function saveProvider() {
+      const name = document.getElementById('prov-name').value.trim();
+      if (!name) return showToast('Provider name is required', true);
+      const payload = {
+        type: document.getElementById('prov-type').value,
+        base_url: document.getElementById('prov-url').value.trim(),
+        keyless: document.getElementById('prov-keyless').checked,
+        api_key: document.getElementById('prov-key').value.trim(),
+        priority_header: document.getElementById('prov-prio').value.trim(),
+        timeout_seconds: parseInt(document.getElementById('prov-timeout').value, 10) || 120
+      };
+      try {
+        await api('PUT', '/api/v1/admin/providers/' + encodeURIComponent(name), payload);
+        location.reload();
+      } catch (err) {
+        showToast('Save failed: ' + err.message, true);
+      }
+    }
+
+    async function deleteProvider(name) {
+      if (!confirm('Remove provider "' + name + '"?')) return;
+      try {
+        await api('DELETE', '/api/v1/admin/providers/' + encodeURIComponent(name));
+        location.reload();
+      } catch (err) {
+        showToast('Delete failed: ' + err.message, true);
+      }
+    }
+  </script>
 </body>
 </html>

@@ -76,15 +76,25 @@ type upstreamEntry struct {
 
 // Switchboard aggregates multiple upstream MCP servers behind a single
 // Streamable HTTP MCP endpoint with namespace routing, TTL tool caching, and
-// per-virtual-key namespace allowlists.
+// per-virtual-key namespace allowlists. It supports live UpsertServer and
+// RemoveServer mutations without restarting the daemon.
 type Switchboard struct {
-	ttl      time.Duration
+	ttl time.Duration
+
+	mu       sync.RWMutex
 	entries  map[string]upstreamEntry
 	order    []string
 	observer func(namespace string, err error)
 
 	cacheMu sync.RWMutex
 	cache   map[string]cachedTools
+}
+
+func newUpstream(ns string, srvCfg config.MCPServerConfig) Upstream {
+	if srvCfg.Transport == "stdio" {
+		return NewStdioUpstream(ns, srvCfg)
+	}
+	return NewHTTPUpstream(ns, srvCfg)
 }
 
 // NewSwitchboard constructs a Switchboard from cfg.
@@ -99,13 +109,7 @@ func NewSwitchboard(cfg config.MCPConfig) *Switchboard {
 		if !srvCfg.IsEnabled() {
 			continue
 		}
-		var up Upstream
-		if srvCfg.Transport == "stdio" {
-			up = NewStdioUpstream(ns, srvCfg)
-		} else {
-			up = NewHTTPUpstream(ns, srvCfg)
-		}
-		entries[ns] = upstreamEntry{cfg: srvCfg, upstream: up}
+		entries[ns] = upstreamEntry{cfg: srvCfg, upstream: newUpstream(ns, srvCfg)}
 		order = append(order, ns)
 	}
 	sort.Strings(order)
@@ -120,32 +124,139 @@ func NewSwitchboard(cfg config.MCPConfig) *Switchboard {
 // SetObserver registers an optional callback notified on every upstream call
 // (used by health tracking and webhooks).
 func (s *Switchboard) SetObserver(fn func(namespace string, err error)) {
+	s.mu.Lock()
 	s.observer = fn
+	s.mu.Unlock()
+}
+
+// UpsertServer adds or replaces a live MCP upstream server at runtime and
+// refreshes its tool cache immediately.
+func (s *Switchboard) UpsertServer(ctx context.Context, ns string, srvCfg config.MCPServerConfig) error {
+	if !srvCfg.IsEnabled() {
+		s.RemoveServer(ns)
+		return nil
+	}
+	up := newUpstream(ns, srvCfg)
+
+	s.mu.Lock()
+	var old Upstream
+	if prev, ok := s.entries[ns]; ok {
+		old = prev.upstream
+	} else {
+		s.order = append(s.order, ns)
+		sort.Strings(s.order)
+	}
+	s.entries[ns] = upstreamEntry{cfg: srvCfg, upstream: up}
+	s.mu.Unlock()
+
+	if old != nil {
+		_ = old.Close()
+	}
+
+	s.cacheMu.Lock()
+	delete(s.cache, ns)
+	s.cacheMu.Unlock()
+
+	_, err := s.fetchToolsForNamespace(ctx, ns, true)
+	return err
+}
+
+// RemoveServer removes a live MCP upstream server and closes its transport.
+func (s *Switchboard) RemoveServer(ns string) {
+	s.mu.Lock()
+	prev, ok := s.entries[ns]
+	if ok {
+		delete(s.entries, ns)
+		filtered := make([]string, 0, len(s.order)-1)
+		for _, n := range s.order {
+			if n != ns {
+				filtered = append(filtered, n)
+			}
+		}
+		s.order = filtered
+	}
+	s.mu.Unlock()
+
+	if ok && prev.upstream != nil {
+		_ = prev.upstream.Close()
+	}
+
+	s.cacheMu.Lock()
+	delete(s.cache, ns)
+	s.cacheMu.Unlock()
+}
+
+// TestServer runs a live tools/list connectivity check against srvCfg using an
+// ephemeral upstream client (without mutating the active Switchboard).
+func TestServer(ctx context.Context, ns string, srvCfg config.MCPServerConfig) ([]Tool, error) {
+	expanded := config.ExpandMCPServerEnv(srvCfg, nil)
+	if expanded.Transport == "" {
+		if expanded.Command != "" {
+			expanded.Transport = "stdio"
+		} else {
+			expanded.Transport = "http"
+		}
+	}
+	if expanded.TimeoutSeconds <= 0 {
+		expanded.TimeoutSeconds = 15
+	}
+	up := newUpstream(ns, expanded)
+	defer up.Close()
+
+	raw, err := up.Call(ctx, "tools/list", json.RawMessage(`{}`))
+	if err != nil {
+		return nil, err
+	}
+	var listResp struct {
+		Tools []Tool `json:"tools"`
+	}
+	if err := json.Unmarshal(raw, &listResp); err != nil {
+		return nil, fmt.Errorf("decode tools/list from %q: %w", ns, err)
+	}
+	return listResp.Tools, nil
 }
 
 // Close shuts down all upstream transports and subprocesses.
 func (s *Switchboard) Close() error {
-	for _, ns := range s.order {
-		_ = s.entries[ns].upstream.Close()
+	s.mu.Lock()
+	entries := make([]Upstream, 0, len(s.entries))
+	for _, e := range s.entries {
+		entries = append(entries, e.upstream)
+	}
+	s.mu.Unlock()
+	for _, u := range entries {
+		_ = u.Close()
 	}
 	return nil
 }
 
 // Namespaces returns the sorted list of configured MCP namespaces.
 func (s *Switchboard) Namespaces() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	out := make([]string, len(s.order))
 	copy(out, s.order)
 	return out
 }
 
+func (s *Switchboard) getEntry(ns string) (upstreamEntry, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	e, ok := s.entries[ns]
+	return e, ok
+}
+
 func (s *Switchboard) callUpstream(ctx context.Context, ns, method string, params json.RawMessage) (json.RawMessage, error) {
+	s.mu.RLock()
 	entry, ok := s.entries[ns]
+	obs := s.observer
+	s.mu.RUnlock()
 	if !ok {
 		return nil, fmt.Errorf("unknown mcp namespace %q", ns)
 	}
 	res, err := entry.upstream.Call(ctx, method, params)
-	if s.observer != nil {
-		s.observer(ns, err)
+	if obs != nil {
+		obs(ns, err)
 	}
 	return res, err
 }
@@ -153,12 +264,13 @@ func (s *Switchboard) callUpstream(ctx context.Context, ns, method string, param
 // Refresh invalidates cached tools/list entries and re-fetches from all
 // enabled upstreams.
 func (s *Switchboard) Refresh(ctx context.Context) map[string]error {
+	namespaces := s.Namespaces()
 	s.cacheMu.Lock()
-	s.cache = make(map[string]cachedTools, len(s.entries))
+	s.cache = make(map[string]cachedTools, len(namespaces))
 	s.cacheMu.Unlock()
 
 	errs := make(map[string]error)
-	for _, ns := range s.order {
+	for _, ns := range namespaces {
 		if _, err := s.fetchToolsForNamespace(ctx, ns, true); err != nil {
 			errs[ns] = err
 		}
@@ -236,7 +348,7 @@ func (s *Switchboard) HandleJSONRPC(ctx context.Context, raw []byte, vk *config.
 
 	case "tools/list":
 		tools := make([]Tool, 0)
-		for _, ns := range s.order {
+		for _, ns := range s.Namespaces() {
 			if !NamespaceAllowed(vk, ns) {
 				continue
 			}
@@ -266,7 +378,7 @@ func (s *Switchboard) HandleJSONRPC(ctx context.Context, raw []byte, vk *config.
 		if !NamespaceAllowed(vk, ns) {
 			return marshalRPCError(req.ID, -32003, fmt.Sprintf("namespace %q is not allowed for this virtual key", ns)), false
 		}
-		if _, exists := s.entries[ns]; !exists {
+		if _, exists := s.getEntry(ns); !exists {
 			return marshalRPCError(req.ID, -32602, fmt.Sprintf("unknown mcp namespace %q", ns)), false
 		}
 		forwardParams, _ := json.Marshal(map[string]any{
@@ -281,7 +393,7 @@ func (s *Switchboard) HandleJSONRPC(ctx context.Context, raw []byte, vk *config.
 
 	case "resources/list":
 		resources := make([]Resource, 0)
-		for _, ns := range s.order {
+		for _, ns := range s.Namespaces() {
 			if !NamespaceAllowed(vk, ns) {
 				continue
 			}
@@ -326,7 +438,7 @@ func (s *Switchboard) HandleJSONRPC(ctx context.Context, raw []byte, vk *config.
 
 	case "prompts/list":
 		prompts := make([]Prompt, 0)
-		for _, ns := range s.order {
+		for _, ns := range s.Namespaces() {
 			if !NamespaceAllowed(vk, ns) {
 				continue
 			}

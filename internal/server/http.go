@@ -16,6 +16,7 @@ import (
 	"github.com/waygate-ai/waygate/internal/health"
 	"github.com/waygate-ai/waygate/internal/mcp"
 	"github.com/waygate-ai/waygate/internal/router"
+	"github.com/waygate-ai/waygate/internal/state"
 	"github.com/waygate-ai/waygate/internal/ui"
 )
 
@@ -38,11 +39,19 @@ func WithHealthTracker(t *health.Tracker) Option {
 	}
 }
 
-// Server exposes Waygate's HTTP endpoints (/healthz, /readyz, /v1/*, /mcp, /api/v1/catalog).
+// WithStateStore attaches a persistent State Store for live admin mutations.
+func WithStateStore(st *state.Store) Option {
+	return func(s *Server) {
+		s.store = st
+	}
+}
+
+// Server exposes Waygate's HTTP endpoints (/healthz, /readyz, /v1/*, /mcp, /api/v1/catalog, /api/v1/admin/*, /ui).
 type Server struct {
 	router      *router.Router
 	switchboard *mcp.Switchboard
 	health      *health.Tracker
+	store       *state.Store
 	mux         *http.ServeMux
 }
 
@@ -77,10 +86,13 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("DELETE /mcp", s.handleMCPDelete)
 	s.mux.HandleFunc("GET /api/v1/catalog", s.handleCatalog)
 	s.mux.HandleFunc("POST /api/v1/catalog/refresh", s.handleCatalogRefresh)
+	s.registerAdminRoutes()
 	s.mux.Handle("GET /ui", ui.Handler(ui.DataProvider{
-		Config:      s.router.Config(),
-		Switchboard: s.switchboard,
-		Health:      s.health,
+		ConfigFunc:   s.effectiveConfig,
+		Switchboard:  s.switchboard,
+		Health:       s.health,
+		AdminEnabled: func() bool { return s.adminToken() != "" },
+		IsAdmin:      s.isAdminAuthenticated,
 	}))
 }
 

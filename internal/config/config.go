@@ -23,14 +23,16 @@ type Config struct {
 
 // ServerConfig controls the HTTP listener and timeouts.
 type ServerConfig struct {
-	Listen       string        `yaml:"listen"`
-	ReadTimeout  time.Duration `yaml:"read_timeout"`
-	WriteTimeout time.Duration `yaml:"write_timeout"`
+	Listen       string        `yaml:"listen" json:"listen"`
+	ReadTimeout  time.Duration `yaml:"read_timeout" json:"read_timeout"`
+	WriteTimeout time.Duration `yaml:"write_timeout" json:"write_timeout"`
+	StateFile    string        `yaml:"state_file,omitempty" json:"state_file,omitempty"`
 }
 
-// AuthConfig configures virtual bearer keys for clients calling Waygate.
+// AuthConfig configures virtual bearer keys and the admin control-plane token.
 type AuthConfig struct {
-	VirtualKeys []VirtualKey `yaml:"virtual_keys"`
+	AdminToken  string       `yaml:"admin_token,omitempty" json:"admin_token,omitempty"`
+	VirtualKeys []VirtualKey `yaml:"virtual_keys" json:"virtual_keys"`
 }
 
 // VirtualKey authenticates a client and scopes which model roles and MCP
@@ -78,16 +80,16 @@ type MCPConfig struct {
 
 // MCPServerConfig defines an upstream MCP server aggregated by Waygate.
 type MCPServerConfig struct {
-	Transport      string            `yaml:"transport,omitempty"` // "http" (Streamable HTTP) or "stdio"
-	URL            string            `yaml:"url,omitempty"`
-	Headers        map[string]string `yaml:"headers,omitempty"`
-	Command        string            `yaml:"command,omitempty"`
-	Args           []string          `yaml:"args,omitempty"`
-	Env            map[string]string `yaml:"env,omitempty"`
-	TimeoutSeconds int               `yaml:"timeout_seconds,omitempty"`
-	HealthURL      string            `yaml:"health_url,omitempty"`
-	Description    string            `yaml:"description,omitempty"`
-	Enabled        *bool             `yaml:"enabled,omitempty"`
+	Transport      string            `yaml:"transport,omitempty" json:"transport,omitempty"` // "http" (Streamable HTTP) or "stdio"
+	URL            string            `yaml:"url,omitempty" json:"url,omitempty"`
+	Headers        map[string]string `yaml:"headers,omitempty" json:"headers,omitempty"`
+	Command        string            `yaml:"command,omitempty" json:"command,omitempty"`
+	Args           []string          `yaml:"args,omitempty" json:"args,omitempty"`
+	Env            map[string]string `yaml:"env,omitempty" json:"env,omitempty"`
+	TimeoutSeconds int               `yaml:"timeout_seconds,omitempty" json:"timeout_seconds,omitempty"`
+	HealthURL      string            `yaml:"health_url,omitempty" json:"health_url,omitempty"`
+	Description    string            `yaml:"description,omitempty" json:"description,omitempty"`
+	Enabled        *bool             `yaml:"enabled,omitempty" json:"enabled,omitempty"`
 }
 
 // IsEnabled reports whether this MCP upstream is enabled (defaults to true).
@@ -120,17 +122,17 @@ type WebhookConfig struct {
 
 // ProviderConfig defines an upstream model provider backed by Bifrost.
 type ProviderConfig struct {
-	Type                string            `yaml:"type"`
-	BaseURL             string            `yaml:"base_url,omitempty"`
-	APIKey              string            `yaml:"api_key,omitempty"`
-	PriorityHeader      string            `yaml:"priority_header,omitempty"`
-	PriorityKeys        map[string]string `yaml:"priority_keys,omitempty"`
-	ExtraHeaders        map[string]string `yaml:"extra_headers,omitempty"`
-	TimeoutSeconds      int               `yaml:"timeout_seconds,omitempty"`
-	HealthURL           string            `yaml:"health_url,omitempty"`
-	MaxRetries          int               `yaml:"max_retries,omitempty"`
-	AllowPrivateNetwork *bool             `yaml:"allow_private_network,omitempty"`
-	Keyless             bool              `yaml:"keyless,omitempty"`
+	Type                string            `yaml:"type" json:"type"`
+	BaseURL             string            `yaml:"base_url,omitempty" json:"base_url,omitempty"`
+	APIKey              string            `yaml:"api_key,omitempty" json:"api_key,omitempty"`
+	PriorityHeader      string            `yaml:"priority_header,omitempty" json:"priority_header,omitempty"`
+	PriorityKeys        map[string]string `yaml:"priority_keys,omitempty" json:"priority_keys,omitempty"`
+	ExtraHeaders        map[string]string `yaml:"extra_headers,omitempty" json:"extra_headers,omitempty"`
+	TimeoutSeconds      int               `yaml:"timeout_seconds,omitempty" json:"timeout_seconds,omitempty"`
+	HealthURL           string            `yaml:"health_url,omitempty" json:"health_url,omitempty"`
+	MaxRetries          int               `yaml:"max_retries,omitempty" json:"max_retries,omitempty"`
+	AllowPrivateNetwork *bool             `yaml:"allow_private_network,omitempty" json:"allow_private_network,omitempty"`
+	Keyless             bool              `yaml:"keyless,omitempty" json:"keyless,omitempty"`
 }
 
 // AllowPrivateNetworkEnabled returns true unless explicitly disabled.
@@ -166,20 +168,20 @@ func (p ProviderConfig) ResolveAPIKey(headerValue string) string {
 
 // FallbackTarget names a secondary provider/model pair for a role.
 type FallbackTarget struct {
-	Provider string `yaml:"provider"`
-	Model    string `yaml:"model"`
+	Provider string `yaml:"provider" json:"provider"`
+	Model    string `yaml:"model" json:"model"`
 }
 
 // RoleConfig maps a logical role alias (e.g. "local-fast", "frontier") to a
 // primary provider/model, optional fallbacks, and default request parameters.
 type RoleConfig struct {
-	Provider       string           `yaml:"provider"`
-	Model          string           `yaml:"model"`
-	Description    string           `yaml:"description,omitempty"`
-	AllowFallback  *bool            `yaml:"allow_fallback,omitempty"`
-	Fallbacks      []FallbackTarget `yaml:"fallbacks,omitempty"`
-	Params         map[string]any   `yaml:"params,omitempty"`
-	TimeoutSeconds int              `yaml:"timeout_seconds,omitempty"`
+	Provider       string           `yaml:"provider" json:"provider"`
+	Model          string           `yaml:"model" json:"model"`
+	Description    string           `yaml:"description,omitempty" json:"description,omitempty"`
+	AllowFallback  *bool            `yaml:"allow_fallback,omitempty" json:"allow_fallback,omitempty"`
+	Fallbacks      []FallbackTarget `yaml:"fallbacks,omitempty" json:"fallbacks,omitempty"`
+	Params         map[string]any   `yaml:"params,omitempty" json:"params,omitempty"`
+	TimeoutSeconds int              `yaml:"timeout_seconds,omitempty" json:"timeout_seconds,omitempty"`
 }
 
 // AllowFallbackEnabled reports whether fallback routing is allowed for this role.
@@ -236,14 +238,25 @@ func Parse(raw []byte, lookup func(string) (string, bool)) (*Config, error) {
 	if err := yaml.Unmarshal([]byte(expanded), &cfg); err != nil {
 		return nil, fmt.Errorf("parse config yaml: %w", err)
 	}
-	cfg.applyDefaults()
+	if strings.TrimSpace(cfg.Server.StateFile) == "" {
+		if v, ok := lookup("WAYGATE_STATE_FILE"); ok && strings.TrimSpace(v) != "" {
+			cfg.Server.StateFile = strings.TrimSpace(v)
+		}
+	}
+	if strings.TrimSpace(cfg.Auth.AdminToken) == "" {
+		if v, ok := lookup("WAYGATE_ADMIN_TOKEN"); ok && strings.TrimSpace(v) != "" {
+			cfg.Auth.AdminToken = strings.TrimSpace(v)
+		}
+	}
+	cfg.ApplyDefaults()
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
 	return &cfg, nil
 }
 
-func (c *Config) applyDefaults() {
+// ApplyDefaults populates default values across Server, Providers, MCP, and Health.
+func (c *Config) ApplyDefaults() {
 	if strings.TrimSpace(c.Server.Listen) == "" {
 		c.Server.Listen = "127.0.0.1:8900"
 	}
@@ -371,4 +384,205 @@ func (c *Config) Validate() error {
 	}
 
 	return errors.Join(errs...)
+}
+
+// RedactedSecret is the placeholder used in admin GET responses and UI views.
+const RedactedSecret = "••••••••"
+
+// Clone returns a deep copy of Config safe for overlay mutation.
+func (c *Config) Clone() *Config {
+	if c == nil {
+		return &Config{}
+	}
+	cp := *c
+	if len(c.Auth.VirtualKeys) > 0 {
+		cp.Auth.VirtualKeys = make([]VirtualKey, len(c.Auth.VirtualKeys))
+		for i, vk := range c.Auth.VirtualKeys {
+			vkCopy := vk
+			if vk.AllowedRoles != nil {
+				vkCopy.AllowedRoles = append([]string(nil), vk.AllowedRoles...)
+			}
+			if vk.AllowedNamespaces != nil {
+				vkCopy.AllowedNamespaces = append([]string(nil), vk.AllowedNamespaces...)
+			}
+			cp.Auth.VirtualKeys[i] = vkCopy
+		}
+	}
+	cp.Providers = make(map[string]ProviderConfig, len(c.Providers))
+	for k, p := range c.Providers {
+		cp.Providers[k] = cloneProvider(p)
+	}
+	cp.Roles = make(map[string]RoleConfig, len(c.Roles))
+	for k, r := range c.Roles {
+		cp.Roles[k] = cloneRole(r)
+	}
+	cp.MCP.Servers = make(map[string]MCPServerConfig, len(c.MCP.Servers))
+	for k, s := range c.MCP.Servers {
+		cp.MCP.Servers[k] = cloneMCPServer(s)
+	}
+	if len(c.Health.Webhooks) > 0 {
+		cp.Health.Webhooks = append([]WebhookConfig(nil), c.Health.Webhooks...)
+	}
+	return &cp
+}
+
+func cloneProvider(p ProviderConfig) ProviderConfig {
+	cp := p
+	if p.AllowPrivateNetwork != nil {
+		v := *p.AllowPrivateNetwork
+		cp.AllowPrivateNetwork = &v
+	}
+	if p.PriorityKeys != nil {
+		cp.PriorityKeys = make(map[string]string, len(p.PriorityKeys))
+		for k, v := range p.PriorityKeys {
+			cp.PriorityKeys[k] = v
+		}
+	}
+	if p.ExtraHeaders != nil {
+		cp.ExtraHeaders = make(map[string]string, len(p.ExtraHeaders))
+		for k, v := range p.ExtraHeaders {
+			cp.ExtraHeaders[k] = v
+		}
+	}
+	return cp
+}
+
+func cloneRole(r RoleConfig) RoleConfig {
+	cp := r
+	if r.AllowFallback != nil {
+		v := *r.AllowFallback
+		cp.AllowFallback = &v
+	}
+	if r.Fallbacks != nil {
+		cp.Fallbacks = append([]FallbackTarget(nil), r.Fallbacks...)
+	}
+	if r.Params != nil {
+		cp.Params = cloneAnyMap(r.Params)
+	}
+	return cp
+}
+
+func cloneMCPServer(s MCPServerConfig) MCPServerConfig {
+	cp := s
+	if s.Enabled != nil {
+		v := *s.Enabled
+		cp.Enabled = &v
+	}
+	if s.Args != nil {
+		cp.Args = append([]string(nil), s.Args...)
+	}
+	if s.Headers != nil {
+		cp.Headers = make(map[string]string, len(s.Headers))
+		for k, v := range s.Headers {
+			cp.Headers[k] = v
+		}
+	}
+	if s.Env != nil {
+		cp.Env = make(map[string]string, len(s.Env))
+		for k, v := range s.Env {
+			cp.Env[k] = v
+		}
+	}
+	return cp
+}
+
+func cloneAnyMap(m map[string]any) map[string]any {
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		switch tv := v.(type) {
+		case map[string]any:
+			out[k] = cloneAnyMap(tv)
+		case []any:
+			arr := make([]any, len(tv))
+			copy(arr, tv)
+			out[k] = arr
+		default:
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// IsSensitiveHeader reports whether a header name likely carries a secret.
+func IsSensitiveHeader(name string) bool {
+	low := strings.ToLower(strings.TrimSpace(name))
+	return low == "authorization" ||
+		strings.Contains(low, "token") ||
+		strings.Contains(low, "key") ||
+		strings.Contains(low, "secret") ||
+		strings.Contains(low, "password")
+}
+
+// RedactProvider returns a copy of p with secret values replaced by RedactedSecret.
+func RedactProvider(p ProviderConfig) ProviderConfig {
+	cp := cloneProvider(p)
+	if cp.APIKey != "" {
+		cp.APIKey = RedactedSecret
+	}
+	for k, v := range cp.PriorityKeys {
+		if v != "" {
+			cp.PriorityKeys[k] = RedactedSecret
+		}
+	}
+	for k, v := range cp.ExtraHeaders {
+		if v != "" && IsSensitiveHeader(k) {
+			cp.ExtraHeaders[k] = RedactedSecret
+		}
+	}
+	return cp
+}
+
+// RedactMCPServer returns a copy of s with sensitive headers and env values redacted.
+func RedactMCPServer(s MCPServerConfig) MCPServerConfig {
+	cp := cloneMCPServer(s)
+	for k, v := range cp.Headers {
+		if v != "" && IsSensitiveHeader(k) {
+			cp.Headers[k] = RedactedSecret
+		}
+	}
+	for k, v := range cp.Env {
+		if v != "" {
+			cp.Env[k] = RedactedSecret
+		}
+	}
+	return cp
+}
+
+// ExpandProviderEnv expands ${VAR} references in a ProviderConfig using lookup.
+func ExpandProviderEnv(p ProviderConfig, lookup func(string) (string, bool)) ProviderConfig {
+	if lookup == nil {
+		lookup = os.LookupEnv
+	}
+	cp := cloneProvider(p)
+	cp.BaseURL = ExpandEnv(cp.BaseURL, lookup)
+	cp.APIKey = ExpandEnv(cp.APIKey, lookup)
+	cp.HealthURL = ExpandEnv(cp.HealthURL, lookup)
+	for k, v := range cp.PriorityKeys {
+		cp.PriorityKeys[k] = ExpandEnv(v, lookup)
+	}
+	for k, v := range cp.ExtraHeaders {
+		cp.ExtraHeaders[k] = ExpandEnv(v, lookup)
+	}
+	return cp
+}
+
+// ExpandMCPServerEnv expands ${VAR} references in an MCPServerConfig using lookup.
+func ExpandMCPServerEnv(s MCPServerConfig, lookup func(string) (string, bool)) MCPServerConfig {
+	if lookup == nil {
+		lookup = os.LookupEnv
+	}
+	cp := cloneMCPServer(s)
+	cp.URL = ExpandEnv(cp.URL, lookup)
+	cp.HealthURL = ExpandEnv(cp.HealthURL, lookup)
+	cp.Command = ExpandEnv(cp.Command, lookup)
+	for i, a := range cp.Args {
+		cp.Args[i] = ExpandEnv(a, lookup)
+	}
+	for k, v := range cp.Headers {
+		cp.Headers[k] = ExpandEnv(v, lookup)
+	}
+	for k, v := range cp.Env {
+		cp.Env[k] = ExpandEnv(v, lookup)
+	}
+	return cp
 }

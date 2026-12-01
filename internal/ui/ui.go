@@ -3,6 +3,7 @@ package ui
 import (
 	"bytes"
 	"embed"
+	"encoding/json"
 	"fmt"
 	"html/template"
 	"net/http"
@@ -25,28 +26,62 @@ type RoleRow struct {
 	Name            string
 	Provider        string
 	Model           string
+	AllowFallback   bool
 	FallbackSummary string
+	TimeoutSeconds  int
+	ParamsJSON      string
 	Description     string
+}
+
+// ProviderRow is a redacted display row for a configured model provider.
+type ProviderRow struct {
+	Name           string
+	Type           string
+	BaseURL        string
+	Keyless        bool
+	HasAPIKey      bool
+	PriorityHeader string
+	TimeoutSeconds int
+}
+
+// MCPRow combines live catalog metadata with redacted server configuration.
+type MCPRow struct {
+	Namespace      string
+	Transport      string
+	Endpoint       string
+	Description    string
+	ToolCount      int
+	Tools          []string
+	LastError      string
+	HasAuthHeader  bool
+	TimeoutSeconds int
 }
 
 // PageData holds the view model rendered into templates/index.html.
 type PageData struct {
-	GeneratedAt string
-	Roles       []RoleRow
-	Namespaces  []mcp.NamespaceCatalog
-	Health      []health.UpstreamStatus
-	TotalTools  int
-	FiringCount int
+	GeneratedAt   string
+	AdminEnabled  bool
+	IsAdmin       bool
+	Roles         []RoleRow
+	Providers     []ProviderRow
+	ProviderNames []string
+	Namespaces    []MCPRow
+	Health        []health.UpstreamStatus
+	TotalTools    int
+	FiringCount   int
 }
 
 // DataProvider supplies live snapshots to the status UI handler.
 type DataProvider struct {
-	Config      *config.Config
-	Switchboard *mcp.Switchboard
-	Health      *health.Tracker
+	Config       *config.Config
+	ConfigFunc   func() *config.Config
+	Switchboard  *mcp.Switchboard
+	Health       *health.Tracker
+	AdminEnabled func() bool
+	IsAdmin      func(*http.Request) bool
 }
 
-// Handler returns an http.Handler serving the read-only Waygate status UI.
+// Handler returns an http.Handler serving the Waygate operator UI.
 func Handler(dp DataProvider) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		data := BuildPageData(r, dp)
@@ -64,17 +99,49 @@ func Handler(dp DataProvider) http.Handler {
 // BuildPageData assembles the PageData snapshot for rendering.
 func BuildPageData(r *http.Request, dp DataProvider) PageData {
 	data := PageData{
-		GeneratedAt: time.Now().Format(time.RFC3339),
+		GeneratedAt: time.Now().Format("2006-01-02 15:04:05 MST"),
+	}
+	if dp.AdminEnabled != nil {
+		data.AdminEnabled = dp.AdminEnabled()
+	}
+	if dp.IsAdmin != nil && r != nil {
+		data.IsAdmin = dp.IsAdmin(r)
 	}
 
-	if dp.Config != nil {
-		roleNames := make([]string, 0, len(dp.Config.Roles))
-		for name := range dp.Config.Roles {
+	cfg := dp.Config
+	if dp.ConfigFunc != nil {
+		if live := dp.ConfigFunc(); live != nil {
+			cfg = live
+		}
+	}
+
+	if cfg != nil {
+		providerNames := make([]string, 0, len(cfg.Providers))
+		for name := range cfg.Providers {
+			providerNames = append(providerNames, name)
+		}
+		sort.Strings(providerNames)
+		data.ProviderNames = providerNames
+		for _, name := range providerNames {
+			p := config.RedactProvider(cfg.Providers[name])
+			data.Providers = append(data.Providers, ProviderRow{
+				Name:           name,
+				Type:           p.Type,
+				BaseURL:        p.BaseURL,
+				Keyless:        p.Keyless,
+				HasAPIKey:      p.APIKey != "",
+				PriorityHeader: p.PriorityHeader,
+				TimeoutSeconds: p.TimeoutSeconds,
+			})
+		}
+
+		roleNames := make([]string, 0, len(cfg.Roles))
+		for name := range cfg.Roles {
 			roleNames = append(roleNames, name)
 		}
 		sort.Strings(roleNames)
 		for _, name := range roleNames {
-			rc := dp.Config.Roles[name]
+			rc := cfg.Roles[name]
 			fbSummary := "fail-fast"
 			if rc.AllowFallbackEnabled() {
 				if len(rc.Fallbacks) == 0 {
@@ -87,21 +154,82 @@ func BuildPageData(r *http.Request, dp DataProvider) PageData {
 					fbSummary = strings.Join(parts, " -> ")
 				}
 			}
+			paramsJSON := ""
+			if len(rc.Params) > 0 {
+				if b, err := json.Marshal(rc.Params); err == nil {
+					paramsJSON = string(b)
+				}
+			}
 			data.Roles = append(data.Roles, RoleRow{
 				Name:            name,
 				Provider:        rc.Provider,
 				Model:           rc.Model,
+				AllowFallback:   rc.AllowFallbackEnabled(),
 				FallbackSummary: fbSummary,
+				TimeoutSeconds:  rc.TimeoutSeconds,
+				ParamsJSON:      paramsJSON,
 				Description:     rc.Description,
 			})
 		}
 	}
 
+	catalogByNS := make(map[string]mcp.NamespaceCatalog)
 	if dp.Switchboard != nil {
-		data.Namespaces = dp.Switchboard.Catalog(r.Context(), nil, false)
-		for _, ns := range data.Namespaces {
-			data.TotalTools += ns.ToolCount
+		for _, c := range dp.Switchboard.Catalog(r.Context(), nil, false) {
+			catalogByNS[c.Namespace] = c
 		}
+	}
+
+	nsSet := make(map[string]struct{})
+	if cfg != nil {
+		for ns := range cfg.MCP.Servers {
+			nsSet[ns] = struct{}{}
+		}
+	}
+	for ns := range catalogByNS {
+		nsSet[ns] = struct{}{}
+	}
+	nsList := make([]string, 0, len(nsSet))
+	for ns := range nsSet {
+		nsList = append(nsList, ns)
+	}
+	sort.Strings(nsList)
+
+	for _, ns := range nsList {
+		cat := catalogByNS[ns]
+		row := MCPRow{
+			Namespace:   ns,
+			Transport:   cat.Transport,
+			Description: cat.Description,
+			ToolCount:   cat.ToolCount,
+			Tools:       cat.Tools,
+			LastError:   cat.LastError,
+		}
+		if cfg != nil {
+			if srv, ok := cfg.MCP.Servers[ns]; ok {
+				red := config.RedactMCPServer(srv)
+				if row.Transport == "" {
+					row.Transport = red.Transport
+				}
+				if row.Description == "" {
+					row.Description = red.Description
+				}
+				if red.Transport == "stdio" {
+					row.Endpoint = strings.TrimSpace(red.Command + " " + strings.Join(red.Args, " "))
+				} else {
+					row.Endpoint = red.URL
+				}
+				row.TimeoutSeconds = red.TimeoutSeconds
+				for k, v := range red.Headers {
+					if v != "" && config.IsSensitiveHeader(k) {
+						row.HasAuthHeader = true
+						break
+					}
+				}
+			}
+		}
+		data.TotalTools += row.ToolCount
+		data.Namespaces = append(data.Namespaces, row)
 	}
 
 	if dp.Health != nil {

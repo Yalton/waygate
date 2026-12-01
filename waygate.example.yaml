@@ -5,10 +5,12 @@ server:
   listen: "${WAYGATE_LISTEN:-127.0.0.1:8900}"
   read_timeout: 30s
   write_timeout: 0s # 0 disables http.Server write deadline so long SSE streams rely on per-role/provider timeouts
+  state_file: "${WAYGATE_STATE_FILE:-}" # Optional persistent live overlay JSON (e.g. /data/waygate-state.json)
 
-# Optional virtual bearer keys for clients calling Waygate.
-# Leave virtual_keys empty for open local development mode.
+# Admin token protects /api/v1/admin/* and interactive /ui mutations.
+# Virtual bearer keys authenticate client calls to /v1/* and /mcp (403 on /api/v1/admin/*).
 auth:
+  admin_token: "${WAYGATE_ADMIN_TOKEN:-}"
   virtual_keys:
     - name: default-client
       key: "${WAYGATE_CLIENT_KEY:-wg-dev-key}"

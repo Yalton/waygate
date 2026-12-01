@@ -17,7 +17,9 @@ FROM alpine:3.21
 
 RUN apk add --no-cache ca-certificates wget \
     && addgroup -S waygate \
-    && adduser -S -G waygate -h /home/waygate waygate
+    && adduser -S -G waygate -h /home/waygate waygate \
+    && mkdir -p /data \
+    && chown waygate:waygate /data
 
 COPY --from=builder /out/waygate /usr/local/bin/waygate
 
@@ -26,6 +28,7 @@ WORKDIR /home/waygate
 
 ENV WAYGATE_LISTEN=0.0.0.0:8900
 ENV WAYGATE_CONFIG=/etc/waygate/waygate.yaml
+ENV WAYGATE_STATE_FILE=/data/waygate-state.json
 
 EXPOSE 8900
 
