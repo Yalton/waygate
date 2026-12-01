@@ -173,12 +173,13 @@ type FallbackTarget struct {
 // RoleConfig maps a logical role alias (e.g. "local-fast", "frontier") to a
 // primary provider/model, optional fallbacks, and default request parameters.
 type RoleConfig struct {
-	Provider      string           `yaml:"provider"`
-	Model         string           `yaml:"model"`
-	Description   string           `yaml:"description,omitempty"`
-	AllowFallback *bool            `yaml:"allow_fallback,omitempty"`
-	Fallbacks     []FallbackTarget `yaml:"fallbacks,omitempty"`
-	Params        map[string]any   `yaml:"params,omitempty"`
+	Provider       string           `yaml:"provider"`
+	Model          string           `yaml:"model"`
+	Description    string           `yaml:"description,omitempty"`
+	AllowFallback  *bool            `yaml:"allow_fallback,omitempty"`
+	Fallbacks      []FallbackTarget `yaml:"fallbacks,omitempty"`
+	Params         map[string]any   `yaml:"params,omitempty"`
+	TimeoutSeconds int              `yaml:"timeout_seconds,omitempty"`
 }
 
 // AllowFallbackEnabled reports whether fallback routing is allowed for this role.
@@ -249,8 +250,11 @@ func (c *Config) applyDefaults() {
 	if c.Server.ReadTimeout <= 0 {
 		c.Server.ReadTimeout = 30 * time.Second
 	}
-	if c.Server.WriteTimeout <= 0 {
-		c.Server.WriteTimeout = 300 * time.Second
+	// WriteTimeout defaults to 0 (disabled) so long-running SSE reasoning or
+	// background streams are governed by per-role/per-provider context timeouts
+	// instead of being hard-killed by http.Server.
+	if c.Server.WriteTimeout < 0 {
+		c.Server.WriteTimeout = 0
 	}
 	for name, p := range c.Providers {
 		if strings.TrimSpace(p.Type) == "" {

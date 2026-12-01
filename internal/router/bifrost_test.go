@@ -3,10 +3,12 @@ package router
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -301,5 +303,104 @@ func TestRouterAnthropicMessagesAndEmbeddings(t *testing.T) {
 	}
 	if embResp == nil || len(embResp.Data) != 1 {
 		t.Fatalf("unexpected embedding response: %+v", embResp)
+	}
+}
+
+func TestRouterBaseURLNormalizationAndStreamHealthObserver(t *testing.T) {
+	var failNext atomic.Bool
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/chat/completions" {
+			http.Error(w, "unexpected path: "+r.URL.Path, http.StatusNotFound)
+			return
+		}
+		if failNext.Load() {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"error":{"message":"stream boom","type":"server_error"}}`))
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		flusher, _ := w.(http.Flusher)
+		_, _ = fmt.Fprint(w, "data: {\"id\":\"chatcmpl-s\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n")
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}))
+	defer upstream.Close()
+
+	cfg := &config.Config{
+		Providers: map[string]config.ProviderConfig{
+			"with-v1":    {Type: "openai", BaseURL: upstream.URL + "/v1", Keyless: true, TimeoutSeconds: 10},
+			"without-v1": {Type: "openai", BaseURL: upstream.URL + "/", Keyless: true, TimeoutSeconds: 10},
+		},
+		Roles: map[string]config.RoleConfig{
+			"r-with-v1":    {Provider: "with-v1", Model: "m", TimeoutSeconds: 15},
+			"r-without-v1": {Provider: "without-v1", Model: "m"},
+		},
+	}
+
+	r, err := New(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("router.New: %v", err)
+	}
+	defer r.Shutdown()
+
+	var mu sync.Mutex
+	type obs struct {
+		provider string
+		hasErr   bool
+	}
+	var observed []obs
+	r.SetObserver(func(provider string, err error) {
+		mu.Lock()
+		observed = append(observed, obs{provider: provider, hasErr: err != nil})
+		mu.Unlock()
+	})
+
+	// 1. Stream call against base_url ending in /v1 should NOT double to /v1/v1/...
+	ch, bErr, err := r.ChatCompletionStream(context.Background(), []byte(`{"model":"r-with-v1","stream":true,"messages":[{"role":"user","content":"hi"}]}`), nil)
+	if err != nil || bErr != nil {
+		t.Fatalf("stream with-v1 failed: err=%v bErr=%v", err, bErr)
+	}
+	for range ch {
+	}
+
+	// 2. Stream call against base_url without /v1 should also hit /v1/chat/completions.
+	ch, bErr, err = r.ChatCompletionStream(context.Background(), []byte(`{"model":"r-without-v1","stream":true,"messages":[{"role":"user","content":"hi"}]}`), nil)
+	if err != nil || bErr != nil {
+		t.Fatalf("stream without-v1 failed: err=%v bErr=%v", err, bErr)
+	}
+	for range ch {
+	}
+
+	// 3. Stream failure should record an error observation.
+	failNext.Store(true)
+	ch, bErr, err = r.ChatCompletionStream(context.Background(), []byte(`{"model":"r-with-v1","stream":true,"messages":[{"role":"user","content":"hi"}]}`), nil)
+	if err != nil {
+		t.Fatalf("unexpected local err: %v", err)
+	}
+	if ch != nil {
+		for range ch {
+		}
+	}
+	if bErr == nil && len(observed) < 3 {
+		t.Fatalf("expected stream error observation")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(observed) != 3 {
+		t.Fatalf("expected 3 stream health observations, got %+v", observed)
+	}
+	if observed[0].provider != "with-v1" || observed[0].hasErr {
+		t.Fatalf("unexpected obs[0]: %+v", observed[0])
+	}
+	if observed[1].provider != "without-v1" || observed[1].hasErr {
+		t.Fatalf("unexpected obs[1]: %+v", observed[1])
+	}
+	if observed[2].provider != "with-v1" || !observed[2].hasErr {
+		t.Fatalf("unexpected obs[2] (expected error): %+v", observed[2])
 	}
 }

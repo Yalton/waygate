@@ -1,0 +1,85 @@
+specification {
+  element actor
+  element system
+  element container
+  element component
+}
+
+model {
+  harness = actor 'AI Coding Harness / Agent' {
+    description 'Claude Code, Codex, OpenCode, Hermes, Antigravity, or headless workers'
+  }
+
+  modelProviders = system 'Upstream Model Providers' {
+    description 'Local OpenAI-compatible servers (vLLM, llama.cpp, GPU schedulers) and hosted APIs (OpenAI, Anthropic)'
+  }
+
+  mcpServers = system 'Upstream MCP Servers' {
+    description 'Streamable HTTP MCP services and managed local stdio MCP subprocesses'
+  }
+
+  alertSinks = system 'Alert & Incident Webhooks' {
+    description 'Generic JSON, ntfy, or opmodel-mcp incident webhooks'
+  }
+
+  waygate = system 'Waygate' {
+    description 'Single-binary Go role-based model router and unified Streamable HTTP MCP switchboard'
+
+    daemon = container 'waygate serve' {
+      technology 'Go + maximhq/bifrost'
+      description 'HTTP gateway exposing /v1/*, /mcp, /api/v1/catalog, /ui, /healthz, and /readyz'
+
+      httpServer = component 'HTTP Server & Auth' {
+        technology 'net/http'
+        description 'Virtual bearer key authentication, role/namespace allowlists, SSE streaming, and health probes'
+      }
+
+      roleRouter = component 'Bifrost Role Router' {
+        technology 'maximhq/bifrost/core'
+        description 'Role alias resolution, fail-fast vs fallback routing, default params deep-merge, and priority-header key selection'
+      }
+
+      mcpSwitchboard = component 'MCP Switchboard' {
+        technology 'Streamable HTTP + stdio JSON-RPC 2.0'
+        description 'Aggregates upstream HTTP keep-alive pools and stdio subprocesses with namespace prefixing and TTL tool cache'
+      }
+
+      healthTracker = component 'Health Tracker & Webhooks' {
+        technology 'Go'
+        description 'Rolling call windows, periodic /healthz probes, and deduplicated FIRING/RESOLVED webhook emitter'
+      }
+
+      statusUI = component 'Embedded Status UI' {
+        technology 'Go html/template + embed'
+        description 'Read-only status dashboard at /ui showing roles, MCP namespaces, cached tools, and upstream health'
+      }
+    }
+
+    cliTool = container 'waygate client-config' {
+      technology 'Go CLI'
+      description 'Generates ready-to-paste config snippets for Claude, Codex, Antigravity, OpenCode, Hermes, and chezmoi'
+    }
+  }
+
+  harness -> waygate.daemon.httpServer 'Calls /v1/*, /mcp, /api/v1/catalog, /ui'
+  waygate.daemon.httpServer -> waygate.daemon.roleRouter 'Routes model calls'
+  waygate.daemon.httpServer -> waygate.daemon.mcpSwitchboard 'Routes MCP JSON-RPC calls'
+  waygate.daemon.httpServer -> waygate.daemon.statusUI 'Renders /ui'
+  waygate.daemon.roleRouter -> modelProviders 'Forwards LLM & embedding requests'
+  waygate.daemon.mcpSwitchboard -> mcpServers 'Pools HTTP & stdio MCP calls'
+  waygate.daemon.roleRouter -> waygate.daemon.healthTracker 'Records provider outcomes'
+  waygate.daemon.mcpSwitchboard -> waygate.daemon.healthTracker 'Records MCP outcomes'
+  waygate.daemon.healthTracker -> alertSinks 'Emits deduplicated FIRING/RESOLVED webhooks'
+}
+
+views {
+  view index {
+    title 'Waygate Architecture'
+    include *
+  }
+
+  view daemonView of waygate.daemon {
+    title 'Waygate Daemon Components'
+    include *
+  }
+}

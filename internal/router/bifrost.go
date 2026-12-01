@@ -253,20 +253,47 @@ func extractModel(rawBody []byte) (string, error) {
 	return peek.Model, nil
 }
 
-func newBifrostContext(ctx context.Context, headers http.Header) *schemas.BifrostContext {
-	bctx := schemas.NewBifrostContext(WithRequestHeaders(ctx, headers), schemas.NoDeadline)
+func newBifrostContext(ctx context.Context, headers http.Header, timeoutSeconds int) (*schemas.BifrostContext, context.CancelFunc) {
+	var cancel context.CancelFunc = func() {}
+	reqCtx := WithRequestHeaders(ctx, headers)
+	if timeoutSeconds > 0 {
+		reqCtx, cancel = context.WithTimeout(reqCtx, time.Duration(timeoutSeconds)*time.Second)
+	}
+	bctx := schemas.NewBifrostContext(reqCtx, schemas.NoDeadline)
 	bctx.SetValue(schemas.BifrostContextKeyPassthroughExtraParams, true)
-	return bctx
+	return bctx, cancel
+}
+
+func (r *Router) observeStream(provider string, in chan *schemas.BifrostStreamChunk, cancel context.CancelFunc) chan *schemas.BifrostStreamChunk {
+	if in == nil {
+		cancel()
+		return nil
+	}
+	out := make(chan *schemas.BifrostStreamChunk)
+	go func() {
+		defer close(out)
+		defer cancel()
+		var streamErr *schemas.BifrostError
+		for chunk := range in {
+			if chunk != nil && chunk.BifrostError != nil && streamErr == nil {
+				streamErr = chunk.BifrostError
+			}
+			out <- chunk
+		}
+		r.observe(provider, streamErr)
+	}()
+	return out
 }
 
 // ChatCompletion executes a non-streaming OpenAI /v1/chat/completions request
 // through Bifrost for the requested role alias.
 func (r *Router) ChatCompletion(ctx context.Context, rawBody []byte, headers http.Header) (*schemas.BifrostChatResponse, *schemas.BifrostError, error) {
-	req, roleName, err := r.prepareOpenAIChatRequest(ctx, rawBody)
+	req, roleName, roleCfg, err := r.prepareOpenAIChatRequest(ctx, rawBody)
 	if err != nil {
 		return nil, nil, err
 	}
-	bctx := newBifrostContext(ctx, headers)
+	bctx, cancel := newBifrostContext(ctx, headers, roleCfg.TimeoutSeconds)
+	defer cancel()
 	resp, bErr := r.client.ChatCompletionRequest(bctx, req)
 	r.observe(string(req.Provider), bErr)
 	if bErr != nil {
@@ -281,39 +308,44 @@ func (r *Router) ChatCompletion(ctx context.Context, rawBody []byte, headers htt
 // ChatCompletionStream executes a streaming OpenAI /v1/chat/completions request
 // through Bifrost for the requested role alias.
 func (r *Router) ChatCompletionStream(ctx context.Context, rawBody []byte, headers http.Header) (chan *schemas.BifrostStreamChunk, *schemas.BifrostError, error) {
-	req, _, err := r.prepareOpenAIChatRequest(ctx, rawBody)
+	req, _, roleCfg, err := r.prepareOpenAIChatRequest(ctx, rawBody)
 	if err != nil {
 		return nil, nil, err
 	}
-	bctx := newBifrostContext(ctx, headers)
+	bctx, cancel := newBifrostContext(ctx, headers, roleCfg.TimeoutSeconds)
 	ch, bErr := r.client.ChatCompletionStreamRequest(bctx, req)
-	return ch, bErr, nil
+	if bErr != nil {
+		cancel()
+		r.observe(string(req.Provider), bErr)
+		return nil, bErr, nil
+	}
+	return r.observeStream(string(req.Provider), ch, cancel), nil, nil
 }
 
-func (r *Router) prepareOpenAIChatRequest(ctx context.Context, rawBody []byte) (*schemas.BifrostChatRequest, string, error) {
+func (r *Router) prepareOpenAIChatRequest(ctx context.Context, rawBody []byte) (*schemas.BifrostChatRequest, string, config.RoleConfig, error) {
 	roleName, err := extractModel(rawBody)
 	if err != nil {
-		return nil, "", err
+		return nil, "", config.RoleConfig{}, err
 	}
 	role, ok := r.cfg.Roles[roleName]
 	if !ok {
-		return nil, "", fmt.Errorf("%w: %q", ErrUnknownRole, roleName)
+		return nil, "", config.RoleConfig{}, fmt.Errorf("%w: %q", ErrUnknownRole, roleName)
 	}
 
 	merged, err := MergeRoleParams(rawBody, role.Params)
 	if err != nil {
-		return nil, "", err
+		return nil, "", config.RoleConfig{}, err
 	}
 
 	var oaiReq openai.OpenAIChatRequest
 	if err := json.Unmarshal(merged, &oaiReq); err != nil {
-		return nil, "", fmt.Errorf("parse chat completion request: %w", err)
+		return nil, "", config.RoleConfig{}, fmt.Errorf("parse chat completion request: %w", err)
 	}
 
 	bctx := schemas.NewBifrostContext(ctx, schemas.NoDeadline)
 	bifrostReq := oaiReq.ToBifrostChatRequest(bctx)
 	if bifrostReq == nil {
-		return nil, "", errors.New("failed to convert chat request")
+		return nil, "", config.RoleConfig{}, errors.New("failed to convert chat request")
 	}
 	bifrostReq.Provider = schemas.ModelProvider(role.Provider)
 	bifrostReq.Model = role.Model
@@ -323,7 +355,7 @@ func (r *Router) prepareOpenAIChatRequest(ctx context.Context, rawBody []byte) (
 	// reasoning_effort) survive conversion into ExtraParams.
 	applyExtraParamsFromMerged(merged, role.Params, bifrostReq)
 
-	return bifrostReq, roleName, nil
+	return bifrostReq, roleName, role, nil
 }
 
 // applyExtraParamsFromMerged ensures custom role params that aren't standard
@@ -369,11 +401,12 @@ func isStandardOpenAIChatField(k string) bool {
 // Messages executes a non-streaming Anthropic /v1/messages request through
 // Bifrost for the requested role alias.
 func (r *Router) Messages(ctx context.Context, rawBody []byte, headers http.Header) (*anthropic.AnthropicMessageResponse, *schemas.BifrostError, error) {
-	req, roleName, err := r.prepareAnthropicRequest(ctx, rawBody)
+	req, roleName, roleCfg, err := r.prepareAnthropicRequest(ctx, rawBody)
 	if err != nil {
 		return nil, nil, err
 	}
-	bctx := newBifrostContext(ctx, headers)
+	bctx, cancel := newBifrostContext(ctx, headers, roleCfg.TimeoutSeconds)
+	defer cancel()
 	resp, bErr := r.client.ChatCompletionRequest(bctx, req)
 	r.observe(string(req.Provider), bErr)
 	if bErr != nil {
@@ -389,43 +422,48 @@ func (r *Router) Messages(ctx context.Context, rawBody []byte, headers http.Head
 // MessagesStream executes a streaming Anthropic /v1/messages request through
 // Bifrost for the requested role alias.
 func (r *Router) MessagesStream(ctx context.Context, rawBody []byte, headers http.Header) (chan *schemas.BifrostStreamChunk, *schemas.BifrostError, error) {
-	req, _, err := r.prepareAnthropicRequest(ctx, rawBody)
+	req, _, roleCfg, err := r.prepareAnthropicRequest(ctx, rawBody)
 	if err != nil {
 		return nil, nil, err
 	}
-	bctx := newBifrostContext(ctx, headers)
+	bctx, cancel := newBifrostContext(ctx, headers, roleCfg.TimeoutSeconds)
 	ch, bErr := r.client.ChatCompletionStreamRequest(bctx, req)
-	return ch, bErr, nil
+	if bErr != nil {
+		cancel()
+		r.observe(string(req.Provider), bErr)
+		return nil, bErr, nil
+	}
+	return r.observeStream(string(req.Provider), ch, cancel), nil, nil
 }
 
-func (r *Router) prepareAnthropicRequest(ctx context.Context, rawBody []byte) (*schemas.BifrostChatRequest, string, error) {
+func (r *Router) prepareAnthropicRequest(ctx context.Context, rawBody []byte) (*schemas.BifrostChatRequest, string, config.RoleConfig, error) {
 	roleName, err := extractModel(rawBody)
 	if err != nil {
-		return nil, "", err
+		return nil, "", config.RoleConfig{}, err
 	}
 	role, ok := r.cfg.Roles[roleName]
 	if !ok {
-		return nil, "", fmt.Errorf("%w: %q", ErrUnknownRole, roleName)
+		return nil, "", config.RoleConfig{}, fmt.Errorf("%w: %q", ErrUnknownRole, roleName)
 	}
 
 	merged, err := MergeRoleParams(rawBody, role.Params)
 	if err != nil {
-		return nil, "", err
+		return nil, "", config.RoleConfig{}, err
 	}
 
 	var antReq anthropic.AnthropicMessageRequest
 	if err := json.Unmarshal(merged, &antReq); err != nil {
-		return nil, "", fmt.Errorf("parse anthropic messages request: %w", err)
+		return nil, "", config.RoleConfig{}, fmt.Errorf("parse anthropic messages request: %w", err)
 	}
 
 	bctx := schemas.NewBifrostContext(ctx, schemas.NoDeadline)
 	respReq := antReq.ToBifrostResponsesRequest(bctx)
 	if respReq == nil {
-		return nil, "", errors.New("failed to convert anthropic request")
+		return nil, "", config.RoleConfig{}, errors.New("failed to convert anthropic request")
 	}
 	bifrostReq := respReq.ToChatRequest()
 	if bifrostReq == nil {
-		return nil, "", errors.New("failed to convert responses request to chat request")
+		return nil, "", config.RoleConfig{}, errors.New("failed to convert responses request to chat request")
 	}
 	bifrostReq.Provider = schemas.ModelProvider(role.Provider)
 	bifrostReq.Model = role.Model
@@ -433,7 +471,7 @@ func (r *Router) prepareAnthropicRequest(ctx context.Context, rawBody []byte) (*
 
 	applyExtraParamsFromMerged(merged, role.Params, bifrostReq)
 
-	return bifrostReq, roleName, nil
+	return bifrostReq, roleName, role, nil
 }
 
 // Embeddings executes an OpenAI /v1/embeddings request through Bifrost for the
@@ -458,7 +496,8 @@ func (r *Router) Embeddings(ctx context.Context, rawBody []byte, headers http.He
 		return nil, nil, fmt.Errorf("parse embedding request: %w", err)
 	}
 
-	bctx := newBifrostContext(ctx, headers)
+	bctx, cancel := newBifrostContext(ctx, headers, role.TimeoutSeconds)
+	defer cancel()
 	bifrostReq := embReq.ToBifrostEmbeddingRequest(bctx)
 	if bifrostReq == nil {
 		return nil, nil, errors.New("failed to convert embedding request")
@@ -533,9 +572,14 @@ func (a *waygateAccount) GetConfigForProvider(providerKey schemas.ModelProvider)
 		return nil, fmt.Errorf("provider %q not configured", providerKey)
 	}
 
+	baseType := schemas.ModelProvider(strings.ToLower(strings.TrimSpace(p.Type)))
+	if baseType == "" {
+		baseType = schemas.OpenAI
+	}
+
 	netCfg := schemas.DefaultNetworkConfig
 	if p.BaseURL != "" {
-		netCfg.BaseURL = strings.TrimRight(p.BaseURL, "/")
+		netCfg.BaseURL = normalizeProviderBaseURL(p.BaseURL, providerKey, baseType)
 	}
 	if len(p.ExtraHeaders) > 0 {
 		netCfg.ExtraHeaders = p.ExtraHeaders
@@ -552,10 +596,6 @@ func (a *waygateAccount) GetConfigForProvider(providerKey schemas.ModelProvider)
 	}
 
 	if !isStandardProvider(providerKey) {
-		baseType := schemas.ModelProvider(strings.ToLower(strings.TrimSpace(p.Type)))
-		if baseType == "" {
-			baseType = schemas.OpenAI
-		}
 		pc.CustomProviderConfig = &schemas.CustomProviderConfig{
 			BaseProviderType: baseType,
 			IsKeyLess:        p.Keyless,
@@ -563,6 +603,19 @@ func (a *waygateAccount) GetConfigForProvider(providerKey schemas.ModelProvider)
 	}
 
 	return pc, nil
+}
+
+// normalizeProviderBaseURL strips trailing slashes and, for OpenAI-compatible
+// providers, removes a trailing "/v1" suffix so Bifrost's own "/v1/..." path
+// appending does not double to "/v1/v1/...".
+func normalizeProviderBaseURL(raw string, providerKey, baseType schemas.ModelProvider) string {
+	u := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if providerKey == schemas.OpenAI || baseType == schemas.OpenAI {
+		if len(u) >= 3 && strings.EqualFold(u[len(u)-3:], "/v1") {
+			u = strings.TrimRight(u[:len(u)-3], "/")
+		}
+	}
+	return u
 }
 
 func isStandardProvider(p schemas.ModelProvider) bool {

@@ -4,7 +4,7 @@
 server:
   listen: "${WAYGATE_LISTEN:-127.0.0.1:8900}"
   read_timeout: 30s
-  write_timeout: 300s
+  write_timeout: 0s # 0 disables http.Server write deadline so long SSE streams rely on per-role/provider timeouts
 
 # Optional virtual bearer keys for clients calling Waygate.
 # Leave virtual_keys empty for open local development mode.

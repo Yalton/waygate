@@ -1,0 +1,5 @@
+{
+  "name": "waygate",
+  "types": ["web-service", "agent-tool"],
+  "verify_command": "go vet ./... && go test ./..."
+}

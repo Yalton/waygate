@@ -148,10 +148,12 @@ func runServe(args []string) error {
 
 	srv := server.New(r, server.WithSwitchboard(sb), server.WithHealthTracker(tracker))
 	httpServer := &http.Server{
-		Addr:         cfg.Server.Listen,
-		Handler:      srv.Handler(),
-		ReadTimeout:  cfg.Server.ReadTimeout,
-		WriteTimeout: cfg.Server.WriteTimeout,
+		Addr:              cfg.Server.Listen,
+		Handler:           srv.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       cfg.Server.ReadTimeout,
+		WriteTimeout:      cfg.Server.WriteTimeout, // 0 by default so long SSE streams are not hard-killed
+		IdleTimeout:       120 * time.Second,
 	}
 
 	errCh := make(chan error, 1)
