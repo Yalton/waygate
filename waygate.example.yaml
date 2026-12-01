@@ -1,0 +1,112 @@
+# Waygate configuration example (zero hardcoded hosts or secrets)
+# Copy to waygate.yaml and populate .env or export environment variables.
+
+server:
+  listen: "${WAYGATE_LISTEN:-127.0.0.1:8900}"
+  read_timeout: 30s
+  write_timeout: 300s
+
+# Optional virtual bearer keys for clients calling Waygate.
+# Leave virtual_keys empty for open local development mode.
+auth:
+  virtual_keys:
+    - name: default-client
+      key: "${WAYGATE_CLIENT_KEY:-wg-dev-key}"
+      allowed_roles: ["*"]
+
+providers:
+  # Local OpenAI-compatible inference server (e.g. llama.cpp, vLLM, GPU scheduler)
+  local-llm:
+    type: openai
+    base_url: "${LOCAL_LLM_BASE_URL:-http://127.0.0.1:8000}"
+    api_key: "${LOCAL_LLM_API_KEY:-local-default-token}"
+    # Optional priority-header upstream bearer token selection
+    priority_header: "${LOCAL_LLM_PRIORITY_HEADER:-X-Priority}"
+    priority_keys:
+      foreground: "${LOCAL_LLM_FOREGROUND_KEY:-}"
+      background: "${LOCAL_LLM_BACKGROUND_KEY:-}"
+    timeout_seconds: 180
+    max_retries: 0
+    allow_private_network: true
+
+  # Hosted OpenAI-compatible or cloud providers
+  openai:
+    type: openai
+    api_key: "${OPENAI_API_KEY:-}"
+    timeout_seconds: 120
+    max_retries: 1
+
+  anthropic:
+    type: anthropic
+    api_key: "${ANTHROPIC_API_KEY:-}"
+    timeout_seconds: 120
+    max_retries: 1
+
+roles:
+  local-fast:
+    provider: local-llm
+    model: "${LOCAL_FAST_MODEL:-qwen3-8b}"
+    description: "Fast local model for routine coding and classification"
+    allow_fallback: false
+    params:
+      temperature: 0.2
+      chat_template_kwargs:
+        enable_thinking: false
+
+  local-deep:
+    provider: local-llm
+    model: "${LOCAL_DEEP_MODEL:-qwen3-32b}"
+    description: "Deep local reasoning model with optional cloud fallback"
+    allow_fallback: true
+    fallbacks:
+      - provider: anthropic
+        model: "${FRONTIER_MODEL:-claude-sonnet-4-20250514}"
+    params:
+      reasoning_effort: "medium"
+
+  frontier:
+    provider: anthropic
+    model: "${FRONTIER_MODEL:-claude-sonnet-4-20250514}"
+    description: "Frontier hosted reasoning model"
+    allow_fallback: true
+    fallbacks:
+      - provider: openai
+        model: "${OPENAI_FALLBACK_MODEL:-gpt-4o}"
+
+  embed:
+    provider: openai
+    model: "${EMBED_MODEL:-text-embedding-3-small}"
+    description: "Text embedding model"
+    allow_fallback: false
+
+# Unified Streamable HTTP MCP Switchboard (/mcp and /api/v1/catalog)
+mcp:
+  tool_cache_ttl: 60s
+  servers:
+    docs:
+      transport: http
+      url: "${DOCS_MCP_URL:-http://127.0.0.1:9100/mcp}"
+      description: "Example Streamable HTTP MCP server"
+      headers:
+        Authorization: "Bearer ${DOCS_MCP_TOKEN:-}"
+      timeout_seconds: 30
+    # Example managed stdio MCP subprocess (disabled by default)
+    # local-tools:
+    #   transport: stdio
+    #   command: "npx"
+    #   args: ["-y", "@modelcontextprotocol/server-filesystem", "."]
+    #   description: "Local filesystem MCP server"
+    #   enabled: false
+
+# Rolling upstream health tracking and deduplicated FIRING/RESOLVED webhooks
+health:
+  window_size: 50
+  failure_threshold: 3
+  probe_interval: 0s # Set e.g. 30s to enable periodic /healthz probes
+  probe_timeout: 5s
+  webhooks: []
+  # Example webhooks (formats: generic | ntfy | opmodel):
+  # - name: alerts
+  #   url: "${ALERT_WEBHOOK_URL}"
+  #   format: ntfy
+  #   topic: waygate-alerts

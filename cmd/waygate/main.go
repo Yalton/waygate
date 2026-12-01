@@ -1,0 +1,175 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/waygate-ai/waygate/internal/cli"
+	"github.com/waygate-ai/waygate/internal/config"
+	"github.com/waygate-ai/waygate/internal/health"
+	"github.com/waygate-ai/waygate/internal/mcp"
+	"github.com/waygate-ai/waygate/internal/router"
+	"github.com/waygate-ai/waygate/internal/server"
+)
+
+func main() {
+	if len(os.Args) < 2 {
+		printUsage()
+		os.Exit(1)
+	}
+
+	switch os.Args[1] {
+	case "serve":
+		if err := runServe(os.Args[2:]); err != nil {
+			log.Fatalf("waygate serve: %v", err)
+		}
+	case "client-config":
+		if err := runClientConfig(os.Args[2:]); err != nil {
+			log.Fatalf("waygate client-config: %v", err)
+		}
+	case "help", "-h", "--help":
+		printUsage()
+	default:
+		fmt.Fprintf(os.Stderr, "unknown command: %s\n\n", os.Args[1])
+		printUsage()
+		os.Exit(1)
+	}
+}
+
+func printUsage() {
+	fmt.Fprintln(os.Stderr, `Waygate — Role-Based Model Router & Unified MCP Switchboard
+
+Usage:
+  waygate serve [flags]
+  waygate client-config [flags]
+
+Flags (serve):
+  --config string        Path to YAML config file (default: WAYGATE_CONFIG or "waygate.yaml")
+  --listen string        Override listen address from config (e.g. "0.0.0.0:8900")
+
+Flags (client-config):
+  --client string        Target client: claude|codex|antigravity|opencode|hermes|chezmoi
+  --url string           Waygate base URL (default: WAYGATE_URL or "http://127.0.0.1:8900")
+  --token string         Waygate virtual bearer key (default: "${WAYGATE_API_KEY}")
+  --model string         Primary model role alias (default: "deep")
+  --small-model string   Fast/small model role alias (default: "fast")`)
+}
+
+func runClientConfig(args []string) error {
+	defaultURL := os.Getenv("WAYGATE_URL")
+	if defaultURL == "" {
+		defaultURL = "http://127.0.0.1:8900"
+	}
+
+	fs := flag.NewFlagSet("client-config", flag.ContinueOnError)
+	client := fs.String("client", "", "Target client (claude|codex|antigravity|opencode|hermes|chezmoi)")
+	baseURL := fs.String("url", defaultURL, "Waygate base URL")
+	token := fs.String("token", "", "Waygate bearer token or env var placeholder")
+	model := fs.String("model", "deep", "Primary model role alias")
+	smallModel := fs.String("small-model", "fast", "Fast/small model role alias")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *client == "" {
+		return errors.New("--client is required (claude|codex|antigravity|opencode|hermes|chezmoi)")
+	}
+	out, err := cli.GenerateClientConfig(cli.ClientConfigOptions{
+		Client:     *client,
+		BaseURL:    *baseURL,
+		Token:      *token,
+		Model:      *model,
+		SmallModel: *smallModel,
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Print(out)
+	return nil
+}
+
+func runServe(args []string) error {
+	defaultConfig := os.Getenv("WAYGATE_CONFIG")
+	if defaultConfig == "" {
+		defaultConfig = "waygate.yaml"
+	}
+
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	configPath := fs.String("config", defaultConfig, "Path to Waygate YAML config file")
+	listenOverride := fs.String("listen", "", "Override HTTP listen address")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	cfg, err := config.Load(*configPath)
+	if err != nil {
+		return err
+	}
+	if *listenOverride != "" {
+		cfg.Server.Listen = *listenOverride
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	r, err := router.New(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer r.Shutdown()
+
+	sb := mcp.NewSwitchboard(cfg.MCP)
+	defer sb.Close()
+
+	emitter := health.NewWebhookEmitter(cfg.Health.Webhooks)
+	tracker := health.NewTracker(cfg.Health, emitter)
+	for name, p := range cfg.Providers {
+		tracker.Register("provider", name, p.HealthURL)
+	}
+	for ns, s := range cfg.MCP.Servers {
+		if s.IsEnabled() {
+			tracker.Register("mcp", ns, s.HealthURL)
+		}
+	}
+	r.SetObserver(func(provider string, err error) {
+		tracker.Record("provider", provider, err)
+	})
+	sb.SetObserver(func(ns string, err error) {
+		tracker.Record("mcp", ns, err)
+	})
+	tracker.StartProbes(ctx)
+
+	srv := server.New(r, server.WithSwitchboard(sb), server.WithHealthTracker(tracker))
+	httpServer := &http.Server{
+		Addr:         cfg.Server.Listen,
+		Handler:      srv.Handler(),
+		ReadTimeout:  cfg.Server.ReadTimeout,
+		WriteTimeout: cfg.Server.WriteTimeout,
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		log.Printf("waygate listening on %s (providers=%d roles=%d mcp_namespaces=%d)", cfg.Server.Listen, len(cfg.Providers), len(cfg.Roles), len(sb.Namespaces()))
+		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+		close(errCh)
+	}()
+
+	select {
+	case <-ctx.Done():
+		log.Printf("shutting down waygate...")
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		return httpServer.Shutdown(shutdownCtx)
+	case err := <-errCh:
+		return err
+	}
+}

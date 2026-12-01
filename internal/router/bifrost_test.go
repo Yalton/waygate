@@ -1,0 +1,305 @@
+package router
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/waygate-ai/waygate/internal/config"
+)
+
+func boolPtr(v bool) *bool { return &v }
+
+func TestRouterChatCompletionsParamsAndPriorityHeaders(t *testing.T) {
+	var capturedAuth string
+	var capturedBody map[string]any
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/chat/completions" {
+			http.Error(w, "unexpected path: "+r.URL.Path, http.StatusNotFound)
+			return
+		}
+		capturedAuth = r.Header.Get("Authorization")
+		body, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(body, &capturedBody)
+
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":      "chatcmpl-test",
+			"object":  "chat.completion",
+			"created": 1700000000,
+			"model":   "upstream-fast",
+			"choices": []map[string]any{
+				{
+					"index": 0,
+					"message": map[string]any{
+						"role":    "assistant",
+						"content": "hello from upstream",
+					},
+					"finish_reason": "stop",
+				},
+			},
+			"usage": map[string]any{
+				"prompt_tokens":     5,
+				"completion_tokens": 3,
+				"total_tokens":      8,
+			},
+		})
+	}))
+	defer upstream.Close()
+
+	cfg := &config.Config{
+		Providers: map[string]config.ProviderConfig{
+			"local-gpu": {
+				Type:           "openai",
+				BaseURL:        upstream.URL,
+				APIKey:         "default-secret",
+				PriorityHeader: "X-Priority",
+				PriorityKeys: map[string]string{
+					"foreground": "fg-secret",
+					"background": "bg-secret",
+				},
+				TimeoutSeconds: 10,
+			},
+		},
+		Roles: map[string]config.RoleConfig{
+			"local-fast": {
+				Provider:      "local-gpu",
+				Model:         "upstream-fast",
+				AllowFallback: boolPtr(false),
+				Params: map[string]any{
+					"temperature":      0.2,
+					"reasoning_effort": "low",
+					"chat_template_kwargs": map[string]any{
+						"enable_thinking": false,
+						"keep_default":    true,
+					},
+				},
+			},
+		},
+	}
+
+	r, err := New(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("router.New: %v", err)
+	}
+	defer r.Shutdown()
+
+	// Call with foreground priority header and a partial override of chat_template_kwargs.
+	reqBody := []byte(`{
+		"model": "local-fast",
+		"messages": [{"role": "user", "content": "hi"}],
+		"chat_template_kwargs": {"enable_thinking": true}
+	}`)
+	headers := http.Header{}
+	headers.Set("X-Priority", "foreground")
+
+	resp, bErr, err := r.ChatCompletion(context.Background(), reqBody, headers)
+	if err != nil {
+		t.Fatalf("ChatCompletion err: %v", err)
+	}
+	if bErr != nil {
+		t.Fatalf("ChatCompletion bifrost err: %s", bErr.String())
+	}
+	if resp == nil || len(resp.Choices) != 1 || resp.Choices[0].Message == nil || resp.Choices[0].Message.Content == nil || resp.Choices[0].Message.Content.ContentStr == nil {
+		t.Fatalf("unexpected response: %+v", resp)
+	}
+	if got := *resp.Choices[0].Message.Content.ContentStr; got != "hello from upstream" {
+		t.Fatalf("unexpected assistant content: %q", got)
+	}
+	if capturedAuth != "Bearer fg-secret" {
+		t.Fatalf("expected Bearer fg-secret, got %q", capturedAuth)
+	}
+	if capturedBody["model"] != "upstream-fast" {
+		t.Fatalf("expected rewritten model upstream-fast, got %v", capturedBody["model"])
+	}
+	if capturedBody["temperature"] != 0.2 {
+		t.Fatalf("expected default temperature 0.2, got %v", capturedBody["temperature"])
+	}
+	if capturedBody["reasoning_effort"] != "low" {
+		t.Fatalf("expected reasoning_effort=low, got %v", capturedBody["reasoning_effort"])
+	}
+	ctk, ok := capturedBody["chat_template_kwargs"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected chat_template_kwargs map in upstream body, got %#v", capturedBody["chat_template_kwargs"])
+	}
+	if ctk["enable_thinking"] != true {
+		t.Fatalf("expected caller override enable_thinking=true, got %v", ctk["enable_thinking"])
+	}
+	if ctk["keep_default"] != true {
+		t.Fatalf("expected deep-merged default keep_default=true, got %v", ctk["keep_default"])
+	}
+
+	// Second call with background priority header should use bg-secret.
+	headers.Set("X-Priority", "background")
+	_, bErr, err = r.ChatCompletion(context.Background(), reqBody, headers)
+	if err != nil || bErr != nil {
+		t.Fatalf("second ChatCompletion failed: err=%v bErr=%v", err, bErr)
+	}
+	if capturedAuth != "Bearer bg-secret" {
+		t.Fatalf("expected Bearer bg-secret, got %q", capturedAuth)
+	}
+}
+
+func TestRouterFallbackAndFailFastPolicy(t *testing.T) {
+	var primaryHits atomic.Int32
+	var fallbackHits atomic.Int32
+
+	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		primaryHits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"error":{"message":"primary down","type":"server_error"}}`))
+	}))
+	defer primary.Close()
+
+	fallback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fallbackHits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":      "chatcmpl-fb",
+			"object":  "chat.completion",
+			"created": 1700000000,
+			"model":   "fb-model",
+			"choices": []map[string]any{
+				{
+					"index":         0,
+					"message":       map[string]any{"role": "assistant", "content": "from fallback"},
+					"finish_reason": "stop",
+				},
+			},
+		})
+	}))
+	defer fallback.Close()
+
+	cfg := &config.Config{
+		Providers: map[string]config.ProviderConfig{
+			"p-primary":  {Type: "openai", BaseURL: primary.URL, APIKey: "k1", TimeoutSeconds: 5},
+			"p-fallback": {Type: "openai", BaseURL: fallback.URL, APIKey: "k2", TimeoutSeconds: 5},
+		},
+		Roles: map[string]config.RoleConfig{
+			"fail-fast": {
+				Provider:      "p-primary",
+				Model:         "m1",
+				AllowFallback: boolPtr(false),
+				Fallbacks:     []config.FallbackTarget{{Provider: "p-fallback", Model: "fb-model"}},
+			},
+			"resilient": {
+				Provider:      "p-primary",
+				Model:         "m1",
+				AllowFallback: boolPtr(true),
+				Fallbacks:     []config.FallbackTarget{{Provider: "p-fallback", Model: "fb-model"}},
+			},
+		},
+	}
+
+	r, err := New(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("router.New: %v", err)
+	}
+	defer r.Shutdown()
+
+	// 1. Fail-fast role must NOT call fallback.
+	_, bErr, err := r.ChatCompletion(context.Background(), []byte(`{"model":"fail-fast","messages":[{"role":"user","content":"ping"}]}`), nil)
+	if err != nil {
+		t.Fatalf("unexpected local err: %v", err)
+	}
+	if bErr == nil {
+		t.Fatal("expected bifrost error for fail-fast role")
+	}
+	if fallbackHits.Load() != 0 {
+		t.Fatalf("expected 0 fallback hits for allow_fallback=false, got %d", fallbackHits.Load())
+	}
+
+	// 2. Resilient role MUST fall back to p-fallback.
+	resp, bErr, err := r.ChatCompletion(context.Background(), []byte(`{"model":"resilient","messages":[{"role":"user","content":"ping"}]}`), nil)
+	if err != nil || bErr != nil {
+		t.Fatalf("expected fallback success, got err=%v bErr=%v", err, bErr)
+	}
+	if fallbackHits.Load() != 1 {
+		t.Fatalf("expected 1 fallback hit, got %d", fallbackHits.Load())
+	}
+	if got := *resp.Choices[0].Message.Content.ContentStr; got != "from fallback" {
+		t.Fatalf("unexpected fallback content: %q", got)
+	}
+}
+
+func TestRouterAnthropicMessagesAndEmbeddings(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/chat/completions":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":      "chatcmpl-ant",
+				"object":  "chat.completion",
+				"created": 1700000000,
+				"model":   "upstream-chat",
+				"choices": []map[string]any{
+					{
+						"index":         0,
+						"message":       map[string]any{"role": "assistant", "content": "anthropic bridged"},
+						"finish_reason": "stop",
+					},
+				},
+			})
+		case "/v1/embeddings":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"object": "list",
+				"model":  "upstream-embed",
+				"data": []map[string]any{
+					{"object": "embedding", "index": 0, "embedding": []float64{0.1, 0.2, 0.3}},
+				},
+				"usage": map[string]any{"prompt_tokens": 2, "total_tokens": 2},
+			})
+		default:
+			http.Error(w, "unexpected path: "+r.URL.Path, http.StatusNotFound)
+		}
+	}))
+	defer upstream.Close()
+
+	cfg := &config.Config{
+		Providers: map[string]config.ProviderConfig{
+			"local": {Type: "openai", BaseURL: upstream.URL, APIKey: "k", TimeoutSeconds: 5},
+		},
+		Roles: map[string]config.RoleConfig{
+			"frontier": {Provider: "local", Model: "upstream-chat"},
+			"embed":    {Provider: "local", Model: "upstream-embed"},
+		},
+	}
+
+	r, err := New(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("router.New: %v", err)
+	}
+	defer r.Shutdown()
+
+	// Anthropic /v1/messages bridged to OpenAI-compatible upstream
+	antResp, bErr, err := r.Messages(context.Background(), []byte(`{
+		"model": "frontier",
+		"max_tokens": 64,
+		"messages": [{"role": "user", "content": "hello"}]
+	}`), nil)
+	if err != nil || bErr != nil {
+		t.Fatalf("Messages failed: err=%v bErr=%v", err, bErr)
+	}
+	if antResp == nil || len(antResp.Content) == 0 || antResp.Content[0].Text == nil || !strings.Contains(*antResp.Content[0].Text, "anthropic bridged") {
+		t.Fatalf("unexpected anthropic response: %+v", antResp)
+	}
+
+	// OpenAI /v1/embeddings
+	embResp, bErr, err := r.Embeddings(context.Background(), []byte(`{
+		"model": "embed",
+		"input": "hello world"
+	}`), nil)
+	if err != nil || bErr != nil {
+		t.Fatalf("Embeddings failed: err=%v bErr=%v", err, bErr)
+	}
+	if embResp == nil || len(embResp.Data) != 1 {
+		t.Fatalf("unexpected embedding response: %+v", embResp)
+	}
+}

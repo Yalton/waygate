@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Waygate Status</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --border: #334155;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --err: #ef4444;
+      --accent: #38bdf8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px;
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .container { max-width: 1100px; margin: 0 auto; }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 12px;
+      margin-bottom: 24px;
+    }
+    h1 { margin: 0; font-size: 1.5rem; letter-spacing: 0.02em; }
+    .subtitle { color: var(--muted); font-size: 0.9rem; }
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 16px;
+    }
+    .card .label { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; }
+    .card .value { font-size: 1.6rem; font-weight: 700; margin-top: 4px; }
+    section {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px;
+      margin-bottom: 20px;
+    }
+    h2 { margin: 0 0 12px 0; font-size: 1.1rem; color: var(--accent); }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; font-size: 0.8rem; text-transform: uppercase; }
+    tr:last-child td { border-bottom: none; }
+    code {
+      background: rgba(15, 23, 42, 0.7);
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 0.85em;
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      text-transform: uppercase;
+    }
+    .badge-healthy { background: rgba(34, 197, 94, 0.15); color: var(--ok); }
+    .badge-degraded { background: rgba(245, 158, 11, 0.15); color: var(--warn); }
+    .badge-firing { background: rgba(239, 68, 68, 0.15); color: var(--err); }
+    .badge-unknown { background: rgba(148, 163, 184, 0.15); color: var(--muted); }
+    .empty { color: var(--muted); font-style: italic; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>Waygate</h1>
+        <div class="subtitle">Role-Based Model Router &amp; Unified MCP Switchboard</div>
+      </div>
+      <div class="subtitle">Generated {{ .GeneratedAt }}</div>
+    </header>
+
+    <div class="cards">
+      <div class="card">
+        <div class="label">Model Roles</div>
+        <div class="value">{{ len .Roles }}</div>
+      </div>
+      <div class="card">
+        <div class="label">MCP Namespaces</div>
+        <div class="value">{{ len .Namespaces }}</div>
+      </div>
+      <div class="card">
+        <div class="label">Cached MCP Tools</div>
+        <div class="value">{{ .TotalTools }}</div>
+      </div>
+      <div class="card">
+        <div class="label">Firing Alerts</div>
+        <div class="value">{{ .FiringCount }}</div>
+      </div>
+    </div>
+
+    <section>
+      <h2>Model Roles (/v1/*)</h2>
+      {{ if .Roles }}
+      <table>
+        <thead>
+          <tr>
+            <th>Role</th>
+            <th>Primary Target</th>
+            <th>Fallback Policy</th>
+            <th>Description</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{ range .Roles }}
+          <tr>
+            <td><code>{{ .Name }}</code></td>
+            <td><code>{{ .Provider }}/{{ .Model }}</code></td>
+            <td>{{ .FallbackSummary }}</td>
+            <td>{{ .Description }}</td>
+          </tr>
+          {{ end }}
+        </tbody>
+      </table>
+      {{ else }}
+      <p class="empty">No model roles configured.</p>
+      {{ end }}
+    </section>
+
+    <section>
+      <h2>MCP Switchboard Namespaces (/mcp)</h2>
+      {{ if .Namespaces }}
+      <table>
+        <thead>
+          <tr>
+            <th>Namespace</th>
+            <th>Transport</th>
+            <th>Cached Tools</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{ range .Namespaces }}
+          <tr>
+            <td><code>{{ .Namespace }}</code></td>
+            <td><code>{{ .Transport }}</code></td>
+            <td>{{ .ToolCount }}</td>
+            <td>{{ if .LastError }}<span class="badge badge-firing">error</span> <code>{{ .LastError }}</code>{{ else }}<span class="badge badge-healthy">ok</span>{{ end }}</td>
+          </tr>
+          {{ end }}
+        </tbody>
+      </table>
+      {{ else }}
+      <p class="empty">No MCP upstream servers configured.</p>
+      {{ end }}
+    </section>
+
+    <section>
+      <h2>Upstream Health</h2>
+      {{ if .Health }}
+      <table>
+        <thead>
+          <tr>
+            <th>Kind</th>
+            <th>Upstream</th>
+            <th>State</th>
+            <th>Window Failures</th>
+            <th>Consecutive Failures</th>
+            <th>Total Calls</th>
+            <th>Last Error</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{ range .Health }}
+          <tr>
+            <td><code>{{ .Kind }}</code></td>
+            <td><code>{{ .Name }}</code></td>
+            <td><span class="badge badge-{{ .State }}">{{ .State }}</span></td>
+            <td>{{ .WindowFailures }} / {{ .WindowTotal }}</td>
+            <td>{{ .ConsecutiveFailures }}</td>
+            <td>{{ .TotalCalls }}</td>
+            <td>{{ if .LastError }}<code>{{ .LastError }}</code>{{ else }}—{{ end }}</td>
+          </tr>
+          {{ end }}
+        </tbody>
+      </table>
+      {{ else }}
+      <p class="empty">No upstream health records yet.</p>
+      {{ end }}
+    </section>
+  </div>
+</body>
+</html>

@@ -1,0 +1,570 @@
+package router
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"sort"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	bifrost "github.com/maximhq/bifrost/core"
+	"github.com/maximhq/bifrost/core/providers/anthropic"
+	"github.com/maximhq/bifrost/core/providers/openai"
+	"github.com/maximhq/bifrost/core/schemas"
+
+	"github.com/waygate-ai/waygate/internal/config"
+)
+
+type reqHeadersCtxKey struct{}
+
+// WithRequestHeaders attaches incoming HTTP headers to ctx so the Bifrost
+// Account implementation can select priority-specific upstream bearer tokens.
+func WithRequestHeaders(ctx context.Context, h http.Header) context.Context {
+	return context.WithValue(ctx, reqHeadersCtxKey{}, h)
+}
+
+func requestHeadersFromContext(ctx context.Context) http.Header {
+	if ctx == nil {
+		return nil
+	}
+	if h, ok := ctx.Value(reqHeadersCtxKey{}).(http.Header); ok {
+		return h
+	}
+	return nil
+}
+
+// ErrUnknownRole is returned when a requested model/role is not registered.
+var ErrUnknownRole = errors.New("unknown model role")
+
+// Router wraps a maximhq/bifrost core instance and translates Waygate role
+// aliases, fail-fast policies, default request parameters, and priority-header
+// bearer keys into Bifrost requests.
+type Router struct {
+	cfg      *config.Config
+	client   *bifrost.Bifrost
+	started  time.Time
+	ready    atomic.Bool
+	observer func(provider string, err error)
+}
+
+// SetObserver registers an optional callback invoked after each upstream model
+// provider call (used for rolling health tracking and webhooks).
+func (r *Router) SetObserver(fn func(provider string, err error)) {
+	r.observer = fn
+}
+
+func (r *Router) observe(provider string, bErr *schemas.BifrostError) {
+	if r.observer == nil {
+		return
+	}
+	if bErr != nil {
+		r.observer(provider, errors.New(bErr.GetErrorString()))
+		return
+	}
+	r.observer(provider, nil)
+}
+
+// New initializes a Bifrost core client backed by cfg.
+func New(ctx context.Context, cfg *config.Config) (*Router, error) {
+	if cfg == nil {
+		return nil, errors.New("config is required")
+	}
+	acc := &waygateAccount{cfg: cfg}
+	client, err := bifrost.Init(ctx, schemas.BifrostConfig{
+		Account: acc,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("init bifrost: %w", err)
+	}
+	r := &Router{
+		cfg:     cfg,
+		client:  client,
+		started: time.Now(),
+	}
+	r.ready.Store(len(cfg.Roles) > 0 && len(cfg.Providers) > 0)
+	return r, nil
+}
+
+// Shutdown cleanly shuts down the underlying Bifrost engine.
+func (r *Router) Shutdown() {
+	r.ready.Store(false)
+	if r.client != nil {
+		r.client.Shutdown()
+	}
+}
+
+// Ready reports whether the router is ready to serve traffic.
+func (r *Router) Ready() bool {
+	return r.ready.Load()
+}
+
+// Config returns the active configuration (read-only).
+func (r *Router) Config() *config.Config {
+	return r.cfg
+}
+
+// ModelInfo matches an entry in OpenAI's GET /v1/models response.
+type ModelInfo struct {
+	ID          string `json:"id"`
+	Object      string `json:"object"`
+	Created     int64  `json:"created"`
+	OwnedBy     string `json:"owned_by"`
+	Description string `json:"description,omitempty"`
+}
+
+// ModelList matches OpenAI's GET /v1/models response envelope.
+type ModelList struct {
+	Object string      `json:"object"`
+	Data   []ModelInfo `json:"data"`
+}
+
+// ListModels returns the registered role aliases sorted by ID, optionally
+// filtered by allowFn.
+func (r *Router) ListModels(allowFn func(role string) bool) ModelList {
+	names := make([]string, 0, len(r.cfg.Roles))
+	for name := range r.cfg.Roles {
+		if allowFn == nil || allowFn(name) {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+
+	created := r.started.Unix()
+	data := make([]ModelInfo, 0, len(names))
+	for _, name := range names {
+		role := r.cfg.Roles[name]
+		data = append(data, ModelInfo{
+			ID:          name,
+			Object:      "model",
+			Created:     created,
+			OwnedBy:     role.Provider,
+			Description: role.Description,
+		})
+	}
+	return ModelList{
+		Object: "list",
+		Data:   data,
+	}
+}
+
+// ResolveRole looks up a configured role by name.
+func (r *Router) ResolveRole(name string) (config.RoleConfig, bool) {
+	role, ok := r.cfg.Roles[name]
+	return role, ok
+}
+
+// buildFallbacks returns the Bifrost fallback slice for role, or nil when
+// allow_fallback is false (fail-fast policy).
+func buildFallbacks(role config.RoleConfig) []schemas.Fallback {
+	if !role.AllowFallbackEnabled() || len(role.Fallbacks) == 0 {
+		return nil
+	}
+	fbs := make([]schemas.Fallback, 0, len(role.Fallbacks))
+	for _, fb := range role.Fallbacks {
+		fbs = append(fbs, schemas.Fallback{
+			Provider: schemas.ModelProvider(fb.Provider),
+			Model:    fb.Model,
+		})
+	}
+	return fbs
+}
+
+// MergeRoleParams merges role default parameters into an incoming JSON object.
+// Caller-supplied keys take precedence over role defaults; nested JSON objects
+// (such as chat_template_kwargs) are deep-merged.
+func MergeRoleParams(rawBody []byte, defaults map[string]any) ([]byte, error) {
+	if len(defaults) == 0 {
+		return rawBody, nil
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(rawBody, &payload); err != nil {
+		return nil, fmt.Errorf("invalid json request body: %w", err)
+	}
+	if payload == nil {
+		payload = make(map[string]any)
+	}
+	merged := deepMergeDefaults(payload, defaults)
+	return json.Marshal(merged)
+}
+
+func deepMergeDefaults(dst map[string]any, defaults map[string]any) map[string]any {
+	out := make(map[string]any, len(dst)+len(defaults))
+	for k, v := range defaults {
+		out[k] = cloneValue(v)
+	}
+	for k, v := range dst {
+		if existing, ok := out[k]; ok {
+			existingMap, existingIsMap := toStringMap(existing)
+			incomingMap, incomingIsMap := toStringMap(v)
+			if existingIsMap && incomingIsMap {
+				out[k] = deepMergeDefaults(incomingMap, existingMap)
+				continue
+			}
+		}
+		out[k] = v
+	}
+	return out
+}
+
+func toStringMap(v any) (map[string]any, bool) {
+	switch m := v.(type) {
+	case map[string]any:
+		return m, true
+	default:
+		return nil, false
+	}
+}
+
+func cloneValue(v any) any {
+	switch tv := v.(type) {
+	case map[string]any:
+		cp := make(map[string]any, len(tv))
+		for k, val := range tv {
+			cp[k] = cloneValue(val)
+		}
+		return cp
+	case []any:
+		cp := make([]any, len(tv))
+		for i, val := range tv {
+			cp[i] = cloneValue(val)
+		}
+		return cp
+	default:
+		return v
+	}
+}
+
+// extractModel peeks the "model" field from a raw JSON request body.
+func extractModel(rawBody []byte) (string, error) {
+	var peek struct {
+		Model string `json:"model"`
+	}
+	if err := json.Unmarshal(rawBody, &peek); err != nil {
+		return "", fmt.Errorf("invalid json request body: %w", err)
+	}
+	if strings.TrimSpace(peek.Model) == "" {
+		return "", errors.New("model field is required")
+	}
+	return peek.Model, nil
+}
+
+func newBifrostContext(ctx context.Context, headers http.Header) *schemas.BifrostContext {
+	bctx := schemas.NewBifrostContext(WithRequestHeaders(ctx, headers), schemas.NoDeadline)
+	bctx.SetValue(schemas.BifrostContextKeyPassthroughExtraParams, true)
+	return bctx
+}
+
+// ChatCompletion executes a non-streaming OpenAI /v1/chat/completions request
+// through Bifrost for the requested role alias.
+func (r *Router) ChatCompletion(ctx context.Context, rawBody []byte, headers http.Header) (*schemas.BifrostChatResponse, *schemas.BifrostError, error) {
+	req, roleName, err := r.prepareOpenAIChatRequest(ctx, rawBody)
+	if err != nil {
+		return nil, nil, err
+	}
+	bctx := newBifrostContext(ctx, headers)
+	resp, bErr := r.client.ChatCompletionRequest(bctx, req)
+	r.observe(string(req.Provider), bErr)
+	if bErr != nil {
+		return nil, bErr, nil
+	}
+	if resp != nil && resp.Model == "" {
+		resp.Model = roleName
+	}
+	return resp, nil, nil
+}
+
+// ChatCompletionStream executes a streaming OpenAI /v1/chat/completions request
+// through Bifrost for the requested role alias.
+func (r *Router) ChatCompletionStream(ctx context.Context, rawBody []byte, headers http.Header) (chan *schemas.BifrostStreamChunk, *schemas.BifrostError, error) {
+	req, _, err := r.prepareOpenAIChatRequest(ctx, rawBody)
+	if err != nil {
+		return nil, nil, err
+	}
+	bctx := newBifrostContext(ctx, headers)
+	ch, bErr := r.client.ChatCompletionStreamRequest(bctx, req)
+	return ch, bErr, nil
+}
+
+func (r *Router) prepareOpenAIChatRequest(ctx context.Context, rawBody []byte) (*schemas.BifrostChatRequest, string, error) {
+	roleName, err := extractModel(rawBody)
+	if err != nil {
+		return nil, "", err
+	}
+	role, ok := r.cfg.Roles[roleName]
+	if !ok {
+		return nil, "", fmt.Errorf("%w: %q", ErrUnknownRole, roleName)
+	}
+
+	merged, err := MergeRoleParams(rawBody, role.Params)
+	if err != nil {
+		return nil, "", err
+	}
+
+	var oaiReq openai.OpenAIChatRequest
+	if err := json.Unmarshal(merged, &oaiReq); err != nil {
+		return nil, "", fmt.Errorf("parse chat completion request: %w", err)
+	}
+
+	bctx := schemas.NewBifrostContext(ctx, schemas.NoDeadline)
+	bifrostReq := oaiReq.ToBifrostChatRequest(bctx)
+	if bifrostReq == nil {
+		return nil, "", errors.New("failed to convert chat request")
+	}
+	bifrostReq.Provider = schemas.ModelProvider(role.Provider)
+	bifrostReq.Model = role.Model
+	bifrostReq.Fallbacks = buildFallbacks(role)
+
+	// Ensure any non-standard role params (e.g. chat_template_kwargs,
+	// reasoning_effort) survive conversion into ExtraParams.
+	applyExtraParamsFromMerged(merged, role.Params, bifrostReq)
+
+	return bifrostReq, roleName, nil
+}
+
+// applyExtraParamsFromMerged ensures custom role params that aren't standard
+// typed ChatParameters fields are populated in bifrostReq.Params.ExtraParams.
+func applyExtraParamsFromMerged(merged []byte, roleParams map[string]any, bifrostReq *schemas.BifrostChatRequest) {
+	if len(roleParams) == 0 {
+		return
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(merged, &payload); err != nil {
+		return
+	}
+	if bifrostReq.Params == nil {
+		bifrostReq.Params = &schemas.ChatParameters{}
+	}
+	if bifrostReq.Params.ExtraParams == nil {
+		bifrostReq.Params.ExtraParams = make(map[string]any)
+	}
+	for k := range roleParams {
+		if isStandardOpenAIChatField(k) {
+			continue
+		}
+		if v, ok := payload[k]; ok {
+			bifrostReq.Params.ExtraParams[k] = v
+		}
+	}
+}
+
+func isStandardOpenAIChatField(k string) bool {
+	switch k {
+	case "model", "messages", "stream", "stream_options", "temperature", "top_p",
+		"n", "stop", "max_tokens", "max_completion_tokens", "presence_penalty",
+		"frequency_penalty", "logit_bias", "user", "seed", "tools", "tool_choice",
+		"parallel_tool_calls", "response_format", "logprobs", "top_logprobs",
+		"metadata", "modalities", "audio", "prediction", "store", "service_tier",
+		"verbosity", "web_search_options", "reasoning", "fallbacks":
+		return true
+	default:
+		return false
+	}
+}
+
+// Messages executes a non-streaming Anthropic /v1/messages request through
+// Bifrost for the requested role alias.
+func (r *Router) Messages(ctx context.Context, rawBody []byte, headers http.Header) (*anthropic.AnthropicMessageResponse, *schemas.BifrostError, error) {
+	req, roleName, err := r.prepareAnthropicRequest(ctx, rawBody)
+	if err != nil {
+		return nil, nil, err
+	}
+	bctx := newBifrostContext(ctx, headers)
+	resp, bErr := r.client.ChatCompletionRequest(bctx, req)
+	r.observe(string(req.Provider), bErr)
+	if bErr != nil {
+		return nil, bErr, nil
+	}
+	antResp := anthropic.ToAnthropicChatResponse(resp)
+	if antResp != nil && antResp.Model == "" {
+		antResp.Model = roleName
+	}
+	return antResp, nil, nil
+}
+
+// MessagesStream executes a streaming Anthropic /v1/messages request through
+// Bifrost for the requested role alias.
+func (r *Router) MessagesStream(ctx context.Context, rawBody []byte, headers http.Header) (chan *schemas.BifrostStreamChunk, *schemas.BifrostError, error) {
+	req, _, err := r.prepareAnthropicRequest(ctx, rawBody)
+	if err != nil {
+		return nil, nil, err
+	}
+	bctx := newBifrostContext(ctx, headers)
+	ch, bErr := r.client.ChatCompletionStreamRequest(bctx, req)
+	return ch, bErr, nil
+}
+
+func (r *Router) prepareAnthropicRequest(ctx context.Context, rawBody []byte) (*schemas.BifrostChatRequest, string, error) {
+	roleName, err := extractModel(rawBody)
+	if err != nil {
+		return nil, "", err
+	}
+	role, ok := r.cfg.Roles[roleName]
+	if !ok {
+		return nil, "", fmt.Errorf("%w: %q", ErrUnknownRole, roleName)
+	}
+
+	merged, err := MergeRoleParams(rawBody, role.Params)
+	if err != nil {
+		return nil, "", err
+	}
+
+	var antReq anthropic.AnthropicMessageRequest
+	if err := json.Unmarshal(merged, &antReq); err != nil {
+		return nil, "", fmt.Errorf("parse anthropic messages request: %w", err)
+	}
+
+	bctx := schemas.NewBifrostContext(ctx, schemas.NoDeadline)
+	respReq := antReq.ToBifrostResponsesRequest(bctx)
+	if respReq == nil {
+		return nil, "", errors.New("failed to convert anthropic request")
+	}
+	bifrostReq := respReq.ToChatRequest()
+	if bifrostReq == nil {
+		return nil, "", errors.New("failed to convert responses request to chat request")
+	}
+	bifrostReq.Provider = schemas.ModelProvider(role.Provider)
+	bifrostReq.Model = role.Model
+	bifrostReq.Fallbacks = buildFallbacks(role)
+
+	applyExtraParamsFromMerged(merged, role.Params, bifrostReq)
+
+	return bifrostReq, roleName, nil
+}
+
+// Embeddings executes an OpenAI /v1/embeddings request through Bifrost for the
+// requested role alias.
+func (r *Router) Embeddings(ctx context.Context, rawBody []byte, headers http.Header) (*schemas.BifrostEmbeddingResponse, *schemas.BifrostError, error) {
+	roleName, err := extractModel(rawBody)
+	if err != nil {
+		return nil, nil, err
+	}
+	role, ok := r.cfg.Roles[roleName]
+	if !ok {
+		return nil, nil, fmt.Errorf("%w: %q", ErrUnknownRole, roleName)
+	}
+
+	merged, err := MergeRoleParams(rawBody, role.Params)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	var embReq openai.OpenAIEmbeddingRequest
+	if err := json.Unmarshal(merged, &embReq); err != nil {
+		return nil, nil, fmt.Errorf("parse embedding request: %w", err)
+	}
+
+	bctx := newBifrostContext(ctx, headers)
+	bifrostReq := embReq.ToBifrostEmbeddingRequest(bctx)
+	if bifrostReq == nil {
+		return nil, nil, errors.New("failed to convert embedding request")
+	}
+	bifrostReq.Provider = schemas.ModelProvider(role.Provider)
+	bifrostReq.Model = role.Model
+	bifrostReq.Fallbacks = buildFallbacks(role)
+
+	resp, bErr := r.client.EmbeddingRequest(bctx, bifrostReq)
+	r.observe(string(bifrostReq.Provider), bErr)
+	if bErr != nil {
+		return nil, bErr, nil
+	}
+	if resp != nil && resp.Model == "" {
+		resp.Model = roleName
+	}
+	return resp, nil, nil
+}
+
+// waygateAccount implements schemas.Account for Bifrost.
+type waygateAccount struct {
+	cfg *config.Config
+}
+
+func (a *waygateAccount) GetConfiguredProviders() ([]schemas.ModelProvider, error) {
+	providers := make([]schemas.ModelProvider, 0, len(a.cfg.Providers))
+	for name := range a.cfg.Providers {
+		providers = append(providers, schemas.ModelProvider(name))
+	}
+	sort.Slice(providers, func(i, j int) bool { return providers[i] < providers[j] })
+	return providers, nil
+}
+
+func (a *waygateAccount) GetKeysForProvider(ctx context.Context, providerKey schemas.ModelProvider) ([]schemas.Key, error) {
+	p, ok := a.cfg.Providers[string(providerKey)]
+	if !ok {
+		return nil, fmt.Errorf("provider %q not configured", providerKey)
+	}
+
+	var headerVal string
+	if p.PriorityHeader != "" {
+		if h := requestHeadersFromContext(ctx); h != nil {
+			headerVal = h.Get(p.PriorityHeader)
+		}
+	}
+
+	apiKey := p.ResolveAPIKey(headerVal)
+	if apiKey == "" && p.Keyless {
+		// Keyless custom providers still work cleanly when no key is returned
+		// or an empty key is provided; return empty slice for keyless custom
+		// providers, or a placeholder for standard providers that expect a key.
+		if !isStandardProvider(providerKey) {
+			return nil, nil
+		}
+		apiKey = "keyless"
+	}
+
+	return []schemas.Key{
+		{
+			ID:     string(providerKey) + "-key",
+			Name:   string(providerKey),
+			Value:  *schemas.NewSecretVar(apiKey),
+			Models: schemas.WhiteList{"*"},
+			Weight: 1.0,
+		},
+	}, nil
+}
+
+func (a *waygateAccount) GetConfigForProvider(providerKey schemas.ModelProvider) (*schemas.ProviderConfig, error) {
+	p, ok := a.cfg.Providers[string(providerKey)]
+	if !ok {
+		return nil, fmt.Errorf("provider %q not configured", providerKey)
+	}
+
+	netCfg := schemas.DefaultNetworkConfig
+	if p.BaseURL != "" {
+		netCfg.BaseURL = strings.TrimRight(p.BaseURL, "/")
+	}
+	if len(p.ExtraHeaders) > 0 {
+		netCfg.ExtraHeaders = p.ExtraHeaders
+	}
+	if p.TimeoutSeconds > 0 {
+		netCfg.DefaultRequestTimeoutInSeconds = p.TimeoutSeconds
+	}
+	netCfg.MaxRetries = p.MaxRetries
+	netCfg.AllowPrivateNetwork = p.AllowPrivateNetworkEnabled()
+
+	pc := &schemas.ProviderConfig{
+		NetworkConfig:            netCfg,
+		ConcurrencyAndBufferSize: schemas.DefaultConcurrencyAndBufferSize,
+	}
+
+	if !isStandardProvider(providerKey) {
+		baseType := schemas.ModelProvider(strings.ToLower(strings.TrimSpace(p.Type)))
+		if baseType == "" {
+			baseType = schemas.OpenAI
+		}
+		pc.CustomProviderConfig = &schemas.CustomProviderConfig{
+			BaseProviderType: baseType,
+			IsKeyLess:        p.Keyless,
+		}
+	}
+
+	return pc, nil
+}
+
+func isStandardProvider(p schemas.ModelProvider) bool {
+	return slices.Contains(schemas.StandardProviders, p)
+}

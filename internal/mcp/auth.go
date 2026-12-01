@@ -1,0 +1,55 @@
+package mcp
+
+import (
+	"strings"
+
+	"github.com/waygate-ai/waygate/internal/config"
+)
+
+const resourceURIPrefix = "waygate://"
+
+// PrefixName returns the canonical namespaced identifier "<namespace>.<name>".
+func PrefixName(namespace, name string) string {
+	return namespace + "." + name
+}
+
+// ParseNamespacedName splits "<namespace>.<name>" or fallback "<namespace>__<name>"
+// into its namespace and upstream-local name.
+func ParseNamespacedName(full string) (namespace, localName string, ok bool) {
+	if ns, local, found := strings.Cut(full, "."); found && ns != "" && local != "" {
+		return ns, local, true
+	}
+	if ns, local, found := strings.Cut(full, "__"); found && ns != "" && local != "" {
+		return ns, local, true
+	}
+	return "", "", false
+}
+
+// PrefixResourceURI wraps an upstream resource URI in a Waygate namespace URI:
+// "waygate://<namespace>/<original_uri>".
+func PrefixResourceURI(namespace, uri string) string {
+	return resourceURIPrefix + namespace + "/" + uri
+}
+
+// ParseResourceURI extracts the namespace and original upstream URI from a
+// Waygate-prefixed resource URI.
+func ParseResourceURI(full string) (namespace, origURI string, ok bool) {
+	if !strings.HasPrefix(full, resourceURIPrefix) {
+		return "", "", false
+	}
+	rest := strings.TrimPrefix(full, resourceURIPrefix)
+	ns, orig, found := strings.Cut(rest, "/")
+	if !found || ns == "" || orig == "" {
+		return "", "", false
+	}
+	return ns, orig, true
+}
+
+// NamespaceAllowed checks whether vk (nil = open/unauthenticated mode) is
+// permitted to access namespace.
+func NamespaceAllowed(vk *config.VirtualKey, namespace string) bool {
+	if vk == nil {
+		return true
+	}
+	return vk.AllowsNamespace(namespace)
+}

@@ -1,0 +1,239 @@
+package mcp
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/waygate-ai/waygate/internal/config"
+)
+
+// StdioUpstream manages a local MCP subprocess communicating via
+// newline-delimited JSON-RPC 2.0 over stdin/stdout.
+type StdioUpstream struct {
+	namespace string
+	cfg       config.MCPServerConfig
+
+	nextID atomic.Int64
+
+	startMu sync.Mutex
+	cmd     *exec.Cmd
+	stdin   io.WriteCloser
+	writeMu sync.Mutex
+	started bool
+	closed  bool
+
+	pendingMu sync.Mutex
+	pending   map[int64]chan JSONRPCResponse
+}
+
+// NewStdioUpstream prepares a managed stdio MCP subprocess upstream.
+// The subprocess is started lazily on the first Call.
+func NewStdioUpstream(namespace string, cfg config.MCPServerConfig) *StdioUpstream {
+	return &StdioUpstream{
+		namespace: namespace,
+		cfg:       cfg,
+		pending:   make(map[int64]chan JSONRPCResponse),
+	}
+}
+
+func (u *StdioUpstream) Namespace() string { return u.namespace }
+func (u *StdioUpstream) Transport() string { return "stdio" }
+
+func (u *StdioUpstream) Close() error {
+	u.startMu.Lock()
+	defer u.startMu.Unlock()
+	u.closed = true
+	if u.stdin != nil {
+		_ = u.stdin.Close()
+	}
+	if u.cmd != nil && u.cmd.Process != nil {
+		_ = u.cmd.Process.Kill()
+		_, _ = u.cmd.Process.Wait()
+	}
+	u.failAllPending(errors.New("stdio upstream closed"))
+	return nil
+}
+
+func (u *StdioUpstream) ensureStarted(ctx context.Context) error {
+	u.startMu.Lock()
+	if u.started {
+		u.startMu.Unlock()
+		return nil
+	}
+	if u.closed {
+		u.startMu.Unlock()
+		return errors.New("stdio upstream closed")
+	}
+
+	cmd := exec.Command(u.cfg.Command, u.cfg.Args...)
+	if len(u.cfg.Env) > 0 {
+		env := append([]string{}, os.Environ()...)
+		for k, v := range u.cfg.Env {
+			env = append(env, k+"="+v)
+		}
+		cmd.Env = env
+	}
+
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		u.startMu.Unlock()
+		return fmt.Errorf("mcp stdio %q stdin pipe: %w", u.namespace, err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		u.startMu.Unlock()
+		return fmt.Errorf("mcp stdio %q stdout pipe: %w", u.namespace, err)
+	}
+	cmd.Stderr = io.Discard
+
+	if err := cmd.Start(); err != nil {
+		u.startMu.Unlock()
+		return fmt.Errorf("mcp stdio %q start: %w", u.namespace, err)
+	}
+
+	u.cmd = cmd
+	u.stdin = stdin
+	u.started = true
+	go u.readLoop(stdout)
+	u.startMu.Unlock()
+
+	initParams, _ := json.Marshal(map[string]any{
+		"protocolVersion": mcpProtocolVersion,
+		"capabilities":    map[string]any{},
+		"clientInfo": map[string]any{
+			"name":    "waygate",
+			"version": "0.1.0",
+		},
+	})
+	if _, err := u.callRaw(ctx, "initialize", initParams); err != nil {
+		return fmt.Errorf("mcp stdio %q initialize: %w", u.namespace, err)
+	}
+	_ = u.writeLine(map[string]any{
+		"jsonrpc": "2.0",
+		"method":  "notifications/initialized",
+		"params":  map[string]any{},
+	})
+	return nil
+}
+
+func (u *StdioUpstream) readLoop(stdout io.Reader) {
+	scanner := bufio.NewScanner(stdout)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	for scanner.Scan() {
+		line := scanner.Bytes()
+		if len(line) == 0 {
+			continue
+		}
+		var resp JSONRPCResponse
+		if err := json.Unmarshal(line, &resp); err != nil {
+			continue
+		}
+		if len(resp.ID) == 0 {
+			continue
+		}
+		var id int64
+		if err := json.Unmarshal(resp.ID, &id); err != nil {
+			continue
+		}
+		u.pendingMu.Lock()
+		ch, ok := u.pending[id]
+		if ok {
+			delete(u.pending, id)
+		}
+		u.pendingMu.Unlock()
+		if ok {
+			ch <- resp
+		}
+	}
+	u.startMu.Lock()
+	u.started = false
+	u.startMu.Unlock()
+	u.failAllPending(errors.New("stdio subprocess exited"))
+}
+
+func (u *StdioUpstream) failAllPending(err error) {
+	u.pendingMu.Lock()
+	defer u.pendingMu.Unlock()
+	for id, ch := range u.pending {
+		ch <- JSONRPCResponse{
+			JSONRPC: "2.0",
+			Error:   &JSONRPCError{Code: -32000, Message: err.Error()},
+		}
+		delete(u.pending, id)
+	}
+}
+
+func (u *StdioUpstream) writeLine(v any) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b = append(b, '\n')
+	u.writeMu.Lock()
+	defer u.writeMu.Unlock()
+	if u.stdin == nil {
+		return errors.New("stdio stdin not open")
+	}
+	_, err = u.stdin.Write(b)
+	return err
+}
+
+func (u *StdioUpstream) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
+	if err := u.ensureStarted(ctx); err != nil {
+		return nil, err
+	}
+	return u.callRaw(ctx, method, params)
+}
+
+func (u *StdioUpstream) callRaw(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
+	timeout := time.Duration(u.cfg.TimeoutSeconds) * time.Second
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	callCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	id := u.nextID.Add(1)
+	ch := make(chan JSONRPCResponse, 1)
+
+	u.pendingMu.Lock()
+	u.pending[id] = ch
+	u.pendingMu.Unlock()
+
+	reqObj := map[string]any{
+		"jsonrpc": "2.0",
+		"id":      id,
+		"method":  method,
+	}
+	if len(params) > 0 {
+		reqObj["params"] = json.RawMessage(params)
+	}
+	if err := u.writeLine(reqObj); err != nil {
+		u.pendingMu.Lock()
+		delete(u.pending, id)
+		u.pendingMu.Unlock()
+		return nil, fmt.Errorf("mcp stdio %q write: %w", u.namespace, err)
+	}
+
+	select {
+	case resp := <-ch:
+		if resp.Error != nil {
+			return nil, fmt.Errorf("mcp stdio %q rpc error %d: %s", u.namespace, resp.Error.Code, resp.Error.Message)
+		}
+		return resp.Result, nil
+	case <-callCtx.Done():
+		u.pendingMu.Lock()
+		delete(u.pending, id)
+		u.pendingMu.Unlock()
+		return nil, fmt.Errorf("mcp stdio %q %s: %w", u.namespace, method, callCtx.Err())
+	}
+}

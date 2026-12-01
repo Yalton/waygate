@@ -1,0 +1,9 @@
+.worktrees/
+.serena/
+.beads/
+.beads.gate.lock
+bin/
+dist/
+waygate.yaml
+*.env
+!.env.example
