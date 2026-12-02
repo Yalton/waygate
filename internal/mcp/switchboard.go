@@ -381,6 +381,15 @@ func (s *Switchboard) HandleJSONRPC(ctx context.Context, raw []byte, vk *config.
 		if _, exists := s.getEntry(ns); !exists {
 			return marshalRPCError(req.ID, -32602, fmt.Sprintf("unknown mcp namespace %q", ns)), false
 		}
+		// Resolve sanitized tool names back to the exact upstream name if cached.
+		if nsTools, err := s.fetchToolsForNamespace(ctx, ns, false); err == nil {
+			for _, t := range nsTools {
+				if t.Name == localName || PrefixName(ns, t.Name) == params.Name {
+					localName = t.Name
+					break
+				}
+			}
+		}
 		forwardParams, _ := json.Marshal(map[string]any{
 			"name":      localName,
 			"arguments": json.RawMessage(defaultJSONObject(params.Arguments)),

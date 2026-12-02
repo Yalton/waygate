@@ -256,7 +256,7 @@ func TestHTTPServerMCPEndpointAndCatalog(t *testing.T) {
 	}
 	raw, _ = io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), "demo.ping") || !strings.Contains(string(raw), "local-fast") {
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), "demo__ping") || !strings.Contains(string(raw), "local-fast") {
 		t.Fatalf("unexpected /api/v1/catalog response: status=%d body=%s", resp.StatusCode, string(raw))
 	}
 
