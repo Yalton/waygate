@@ -191,7 +191,7 @@ func TestSwitchboardHTTPRoutingCachingAndAuth(t *testing.T) {
 		Tools []Tool `json:"tools"`
 	}
 	_ = json.Unmarshal(listResp.Result, &toolResult)
-	if len(toolResult.Tools) != 2 || toolResult.Tools[0].Name != "docs.search" || toolResult.Tools[1].Name != "ops.status" {
+	if len(toolResult.Tools) != 2 || toolResult.Tools[0].Name != "docs__search" || toolResult.Tools[1].Name != "ops__status" {
 		t.Fatalf("unexpected tools/list: %+v", toolResult.Tools)
 	}
 
@@ -225,7 +225,7 @@ func TestSwitchboardHTTPRoutingCachingAndAuth(t *testing.T) {
 	// 3. Per-virtual-key namespace allowlist enforcement.
 	docsOnlyKey := &config.VirtualKey{Name: "docs-only", AllowedNamespaces: []string{"docs"}}
 	out, _ := sb.HandleJSONRPC(ctx, []byte(`{"jsonrpc":"2.0","id":4,"method":"tools/list"}`), docsOnlyKey)
-	if !strings.Contains(string(out), "docs.search") || strings.Contains(string(out), "ops.status") {
+	if !strings.Contains(string(out), "docs__search") || strings.Contains(string(out), "ops__status") {
 		t.Fatalf("expected allowlist-filtered tools/list, got: %s", string(out))
 	}
 	out, _ = sb.HandleJSONRPC(ctx, []byte(`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"ops.status"}}`), docsOnlyKey)
@@ -273,8 +273,8 @@ func TestSwitchboardStdioUpstream(t *testing.T) {
 
 	ctx := context.Background()
 	out, _ := sb.HandleJSONRPC(ctx, []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`), nil)
-	if !strings.Contains(string(out), "local.echo") {
-		t.Fatalf("expected local.echo from stdio upstream, got: %s", string(out))
+	if !strings.Contains(string(out), "local__echo") {
+		t.Fatalf("expected local__echo from stdio upstream, got: %s", string(out))
 	}
 	out, _ = sb.HandleJSONRPC(ctx, []byte(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"local__echo","arguments":{"msg":"hi"}}}`), nil)
 	if !strings.Contains(string(out), "stdio:echo:hi") {

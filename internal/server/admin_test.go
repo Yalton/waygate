@@ -158,7 +158,7 @@ func TestAdminAuthSplitLiveCRUDAndHotReload(t *testing.T) {
 	// 4. Test draft MCP server BEFORE saving using cookie auth.
 	draftMCP := `{"transport":"http","url":"` + mcpSrv.URL + `","headers":{"Authorization":"Bearer mcp-secret"}}`
 	resp, body = doReq(http.MethodPost, "/api/v1/admin/mcp/live/test", "", draftMCP, adminCookie)
-	if resp.StatusCode != http.StatusOK || !strings.Contains(body, `"ok":true`) || !strings.Contains(body, `"live.hello"`) {
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, `"ok":true`) || !strings.Contains(body, `"live__hello"`) {
 		t.Fatalf("unexpected draft MCP test response: status=%d body=%s", resp.StatusCode, body)
 	}
 

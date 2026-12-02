@@ -8,18 +8,20 @@ import (
 
 const resourceURIPrefix = "waygate://"
 
-// PrefixName returns the canonical namespaced identifier "<namespace>.<name>".
+// PrefixName returns the canonical namespaced identifier "<namespace>__<name>"
+// using only characters permitted by Gemini, OpenAI, Claude, and Antigravity
+// function-calling schemas (^[a-zA-Z0-9_-]{1,64}$).
 func PrefixName(namespace, name string) string {
-	return namespace + "." + name
+	return namespace + "__" + strings.ReplaceAll(name, ".", "_")
 }
 
-// ParseNamespacedName splits "<namespace>.<name>" or fallback "<namespace>__<name>"
+// ParseNamespacedName splits "<namespace>__<name>" or legacy "<namespace>.<name>"
 // into its namespace and upstream-local name.
 func ParseNamespacedName(full string) (namespace, localName string, ok bool) {
-	if ns, local, found := strings.Cut(full, "."); found && ns != "" && local != "" {
+	if ns, local, found := strings.Cut(full, "__"); found && ns != "" && local != "" {
 		return ns, local, true
 	}
-	if ns, local, found := strings.Cut(full, "__"); found && ns != "" && local != "" {
+	if ns, local, found := strings.Cut(full, "."); found && ns != "" && local != "" {
 		return ns, local, true
 	}
 	return "", "", false
