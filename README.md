@@ -44,10 +44,20 @@ Open <http://127.0.0.1:8900/ui>. `GET /healthz` and `GET /readyz` report livenes
 
 Values in the YAML file may use `${ENV_VAR}` and `${ENV_VAR:-default}`, so no hosts or secrets need to be written into it.
 
+### Docker Compose
+
+```bash
+cp waygate.example.yaml waygate.yaml   # edit providers, roles and MCP servers
+cp .env.example .env                   # set WAYGATE_ADMIN_TOKEN and provider keys
+docker compose up -d --build
+```
+
+The container publishes on `127.0.0.1:8900` by default; set `WAYGATE_BIND=0.0.0.0` in `.env` to serve the LAN. Edits made at runtime are kept in the `waygate-data` volume. Services running on the Docker host are reachable from the container as `host.docker.internal`, so use that name instead of `127.0.0.1` in `waygate.yaml` and `.env`. The image does not include Node or Python, so stdio MCP servers launched with `npx` or `uvx` need a custom image or should be run as HTTP MCP servers instead.
+
 ### Modes
 
 - **Single host:** `waygate serve` listens on `127.0.0.1:8900` for one machine.
-- **Server:** `waygate serve --listen 0.0.0.0:8900` on an always-on host, so laptops, workstations and container workers share one URL and authenticate with virtual bearer keys. The repository includes a `Dockerfile`.
+- **Server:** `waygate serve --listen 0.0.0.0:8900` on an always-on host, so laptops, workstations and container workers share one URL and authenticate with virtual bearer keys. The repository includes a `Dockerfile` and `compose.yaml` (see above).
 
 ## Connect a client
 

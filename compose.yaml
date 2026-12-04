@@ -1,0 +1,35 @@
+# Docker Compose for running Waygate on one host.
+#
+#   cp waygate.example.yaml waygate.yaml   # edit providers, roles, MCP servers
+#   cp .env.example .env                   # set WAYGATE_ADMIN_TOKEN and keys
+#   docker compose up -d --build
+#
+# Open http://127.0.0.1:8900/ui. Runtime edits made in the UI, the admin API
+# or the CLI persist in the waygate-data volume.
+services:
+  waygate:
+    build: .
+    image: waygate:local
+    restart: unless-stopped
+    command: ["serve", "--config", "/etc/waygate/waygate.yaml", "--listen", "0.0.0.0:8900"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      WAYGATE_STATE_FILE: /data/waygate-state.json
+    ports:
+      # Loopback only by default. Set WAYGATE_BIND=0.0.0.0 in .env to serve the
+      # LAN; clients then authenticate with a virtual key from waygate.yaml.
+      - "${WAYGATE_BIND:-127.0.0.1}:${WAYGATE_PORT:-8900}:8900"
+    volumes:
+      - ./waygate.yaml:/etc/waygate/waygate.yaml:ro
+      - waygate-data:/data
+    # Upstreams on the Docker host (local LLM servers, MCP servers on
+    # 127.0.0.1) are reachable as host.docker.internal from inside the
+    # container; use that host name in waygate.yaml.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    stop_grace_period: 130s
+
+volumes:
+  waygate-data:

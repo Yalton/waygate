@@ -7,3 +7,4 @@ dist/
 waygate.yaml
 *.env
 !.env.example
+/waygate
