@@ -21,7 +21,7 @@ model {
     health = component 'Health' {
       summary 'Rolling per-upstream success windows for model providers and MCP servers, optional /healthz probes, and deduplicated FIRING/RESOLVED webhooks (generic, ntfy, opmodel).'
       description 'Rolling per-upstream success windows for model providers and MCP servers, optional /healthz probes, and deduplicated FIRING/RESOLVED webhooks (generic, ntfy, opmodel).'
-      technology '2 files, 22 symbols'
+      technology '2 files, 23 symbols'
     }
     mcp = component 'Mcp' {
       summary 'MCP switchboard: runs Streamable HTTP and stdio upstreams, caches their tool lists, prefixes names as <namespace>__<tool>, enforces per-key namespace access, …'

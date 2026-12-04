@@ -172,6 +172,39 @@ func TestAdminAuthSplitLiveCRUDAndHotReload(t *testing.T) {
 		t.Fatalf("expected live MCP call to succeed immediately, got status=%d body=%s", resp.StatusCode, body)
 	}
 
+	hasHealth := func(kind, name string) bool {
+		for _, st := range tr.Snapshot() {
+			if st.Kind == kind && st.Name == name {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasHealth("mcp", "live") {
+		t.Fatal("expected saved MCP live to be health-tracked")
+	}
+
+	// 5b. Disabling keeps the config (secrets intact) but drops tools and health tracking.
+	disabled := `{"transport":"http","url":"` + mcpSrv.URL + `","headers":{"Authorization":"` + config.RedactedSecret + `"},"enabled":false}`
+	resp, body = doReq(http.MethodPut, "/api/v1/admin/mcp/live", "super-admin-secret", disabled, nil)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, `"enabled":false`) {
+		t.Fatalf("disable MCP live failed: %d %s", resp.StatusCode, body)
+	}
+	if hasHealth("mcp", "live") {
+		t.Fatal("disabled MCP live must not stay in health tracking")
+	}
+	if got := st.EffectiveConfig().MCP.Servers["live"].Headers["Authorization"]; got != "Bearer mcp-secret" {
+		t.Fatalf("masked Authorization must keep the saved secret on disable, got %q", got)
+	}
+	resp, body = doReq(http.MethodPost, "/mcp", "wg-client-only", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"live.hello"}}`, nil)
+	if strings.Contains(body, "mcp-live-ok") {
+		t.Fatalf("disabled MCP live must not serve tools, got status=%d body=%s", resp.StatusCode, body)
+	}
+	resp, body = doReq(http.MethodPut, "/api/v1/admin/mcp/live", "super-admin-secret", strings.Replace(disabled, `"enabled":false`, `"enabled":true`, 1), nil)
+	if resp.StatusCode != http.StatusOK || !hasHealth("mcp", "live") {
+		t.Fatalf("re-enable MCP live failed: %d %s", resp.StatusCode, body)
+	}
+
 	// 6. Add provider p2 and swap role fast -> p2/m2 live without restart!
 	resp, body = doReq(http.MethodPut, "/api/v1/admin/providers/p2", "super-admin-secret", `{"type":"openai","base_url":"`+llm2.URL+`","keyless":true}`, nil)
 	if resp.StatusCode != http.StatusOK {
@@ -191,5 +224,8 @@ func TestAdminAuthSplitLiveCRUDAndHotReload(t *testing.T) {
 	resp, _ = doReq(http.MethodDelete, "/api/v1/admin/mcp/live", "super-admin-secret", "", nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("DELETE mcp live failed: %d", resp.StatusCode)
+	}
+	if hasHealth("mcp", "live") {
+		t.Fatal("deleted MCP live must not stay in health tracking")
 	}
 }
