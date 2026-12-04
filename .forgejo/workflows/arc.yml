@@ -31,6 +31,4 @@ jobs:
         run: arc gate --base "origin/$BASE_REF"
       - name: arc gate (whole tree)
         if: github.event_name != 'pull_request'
-        # Report-only until the existing whole-tree findings are cleared (bead waygate-oxu).
-        continue-on-error: true
         run: arc gate --all

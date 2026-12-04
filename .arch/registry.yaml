@@ -103,55 +103,79 @@ ignore:
 concepts:
   - id: "waygate"
     name: "Waygate"
-    summary: TODO
+    summary: |
+      Binary entry point and composition root. Parses subcommands (serve,
+      client-config, mcp, role, provider), loads config, and wires the router,
+      MCP switchboard, health tracker, state store and HTTP server together.
+    reason: "Go requires a main package; keeping wiring here keeps every internal package free of process setup."
     paths: ["cmd/waygate/**"]
-    draft: true
+    env: [WAYGATE_CONFIG, WAYGATE_URL]
   - id: "cli"
     name: "Cli"
-    summary: TODO
+    summary: |
+      Client-side commands: generates ready-to-paste client configs for Claude
+      Code, Codex, Antigravity, OpenCode, Hermes and chezmoi, and drives a
+      running Waygate's admin API for the mcp, role and provider subcommands.
+    reason: "Client-side tooling runs on the caller's machine against a remote Waygate, so it cannot live in server."
     paths: ["internal/cli/**"]
-    draft: true
+    env: [WAYGATE_URL, WAYGATE_ADMIN_TOKEN]
   - id: "config"
     name: "Config"
-    summary: TODO
+    summary: |
+      YAML config schema, ${VAR} and ${VAR:-default} interpolation, defaults,
+      validation, secret redaction, and per-provider/MCP env expansion. Every
+      other package takes its settings from these types.
+    reason: "One schema shared by the server, the state overlay, the CLI and the UI; splitting it would duplicate types."
     paths: ["internal/config/**"]
-    draft: true
+    env: [WAYGATE_ADMIN_TOKEN, WAYGATE_STATE_FILE]
   - id: "health"
     name: "Health"
-    summary: TODO
+    summary: |
+      Rolling per-upstream success windows for model providers and MCP
+      servers, optional /healthz probes, and deduplicated FIRING/RESOLVED
+      webhooks (generic, ntfy, opmodel).
+    reason: "Health state is fed by both the router and the MCP switchboard, so it cannot belong to either."
     paths: ["internal/health/**"]
-    draft: true
   - id: "mcp"
     name: "Mcp"
-    summary: TODO
+    summary: |
+      MCP switchboard: runs Streamable HTTP and stdio upstreams, caches their
+      tool lists, prefixes names as <namespace>__<tool>, enforces per-key
+      namespace access, and answers the aggregated JSON-RPC methods for /mcp.
+    reason: "MCP aggregation is protocol logic independent of HTTP routing and model routing."
     paths: ["internal/mcp/**"]
-    draft: true
   - id: "router"
     name: "Router"
-    summary: TODO
+    summary: |
+      Role-based model routing on Bifrost: maps role names to provider/model
+      targets with fallbacks, per-role default params and priority-header key
+      selection, and reloads live when providers or roles change.
+    reason: "Isolates the Bifrost dependency so the rest of the code never imports it."
     paths: ["internal/router/**"]
-    draft: true
   - id: "server"
     name: "Server"
-    summary: TODO
+    summary: |
+      HTTP surface: /v1 model endpoints, /mcp, the catalog, health and
+      readiness, the admin CRUD API and UI login. Authenticates virtual keys
+      and the admin token. Routes are listed in SPEC.md section 3.
+    reason: "The only place that knows HTTP routes and auth; other packages stay transport-free."
     paths: ["internal/server/**"]
-    draft: true
   - id: "state"
     name: "State"
-    summary: TODO
+    summary: |
+      Persistent JSON overlay of runtime edits (MCP servers, roles, providers)
+      on top of the YAML seed config. Validates each change, writes the file
+      atomically, and returns the new effective config.
+    reason: "Runtime edits must persist and validate apart from the read-only YAML seed config."
     paths: ["internal/state/**"]
-    draft: true
   - id: "ui"
     name: "Ui"
-    summary: TODO
+    summary: |
+      Server-rendered control panel at /ui (one embedded HTML template with
+      inline JS) showing roles, providers, MCP namespaces and health, with
+      admin forms that call the admin API.
+    reason: "Rendering and its embedded template are separate from the JSON API the UI calls."
     paths: ["internal/ui/**"]
-    draft: true
-
-# Import restrictions: files matching from may not depend on files matching deny.
-#   - id: writes-through-actions
-#     from: ["internal/api/**"]
-#     deny: ["internal/store/**"]
-#     reason: All writes go through internal/actions.
 boundaries: []
 
 # Feature flags; each names its owning concept and an expiry date.
@@ -178,6 +202,29 @@ limits:
 #     command: ["staticcheck", "./..."]
 #     baseline: true
 checks: []
+
+# Repo-specific analyzer settings, approved by the owner on 2026-12-04.
+analyzers:
+  # cmd/waygate is the composition root (it wires every package), config holds
+  # the shared settings types, and server is the HTTP layer that calls into
+  # each part. High fan-in/fan-out is expected for these, so hub findings are
+  # reported as warnings instead of blocking.
+  god-hubs:
+    mode: warn
+  # net/http is Go's standard library and each of these files is an HTTP
+  # endpoint, client or handler by nature; a wrapper adapter would add
+  # indirection without isolating a third-party dependency. This list replaces
+  # arc's default adapter globs, so new direct users still need adding here.
+  outside-adapters:
+    allowed_in:
+      - "cmd/waygate/main.go"
+      - "internal/server/**"
+      - "internal/cli/admin.go"
+      - "internal/health/tracker.go"
+      - "internal/health/webhook.go"
+      - "internal/mcp/upstream_http.go"
+      - "internal/router/bifrost.go"
+      - "internal/ui/ui.go"
 
 # true when the repository tracks work in beads: the agent snippet then asks
 # for the bead fields 'arc triage' checks.

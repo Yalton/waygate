@@ -27,3 +27,57 @@ Provide a single network switchboard for agentic engineering and automation ecos
    - Rolling health window per upstream MCP and model provider; emits deduplicated `FIRING` / `RESOLVED` webhook events (compatible with `opmodel-mcp` `report_incident` and `ntfy` JSON webhooks) when an upstream fails `N` consecutive calls or `/healthz` probes.
 4. **Minimal Web UI & Client Bootstrap Generator (`waygate client-config`):**
    - Lightweight status & route page showing registered roles, MCP namespaces, recent error counts, and one-command client snippet generator for Claude Code, Codex, Antigravity, and OpenCode.
+
+---
+
+## 3. HTTP API (as built)
+
+Every route the server registers, written exactly as it appears in `internal/server/http.go` and `internal/server/admin.go`. "Client key" means a virtual key from `auth.virtual_keys`, sent as `Authorization: Bearer <key>`. "Admin" means `WAYGATE_ADMIN_TOKEN` as a bearer token or the session cookie set by `POST /ui/login`; client keys get 403 on admin routes, and admin routes return 503 when no admin token is configured. Errors are JSON: `{"error": {"type": "...", "message": "..."}}` (OpenAI style) everywhere except `POST /v1/messages`, which returns the Anthropic error shape.
+
+### Health and UI
+
+| Route | Auth | Purpose |
+| --- | --- | --- |
+| `GET /healthz` | none | Liveness: `{"status":"ok"}` |
+| `GET /readyz` | none | Readiness: 503 until the router has loaded providers and roles |
+| `GET /ui` | none to view, admin to edit | Control panel (read-only until signed in) |
+| `POST /ui/login` | admin token in the JSON body | Sets an HttpOnly admin session cookie |
+| `POST /ui/logout` | none | Clears the admin session cookie |
+
+### Model routing (`/v1`)
+
+| Route | Auth | Purpose |
+| --- | --- | --- |
+| `GET /v1/models` | client key | Roles the key may use, as OpenAI-style models |
+| `POST /v1/chat/completions` | client key | OpenAI chat completions; `model` names a role |
+| `POST /v1/messages` | client key | Anthropic messages; `model` names a role |
+| `POST /v1/embeddings` | client key | OpenAI embeddings; `model` names a role |
+
+### MCP switchboard and catalog
+
+| Route | Auth | Purpose |
+| --- | --- | --- |
+| `POST /mcp` | client key | Streamable HTTP MCP endpoint aggregating every enabled upstream as `<namespace>__<tool>` |
+| `DELETE /mcp` | client key | MCP session termination; returns 204 (Waygate keeps no per-session state) |
+| `GET /api/v1/catalog` | client key | Roles, MCP namespaces and tools, and upstream health the key may see |
+| `POST /api/v1/catalog/refresh` | client key | Same as the catalog, after re-fetching every upstream tool list |
+
+### Admin API
+
+`PUT` creates or replaces, applies at once without a restart, and persists to the state file. Responses redact secrets as `••••••••`; sending that placeholder back on `PUT` or `test` keeps the saved value.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /api/v1/admin/mcp` | List MCP servers |
+| `GET /api/v1/admin/mcp/{namespace}` | Read one MCP server |
+| `PUT /api/v1/admin/mcp/{namespace}` | Create or replace an MCP server; `enabled: false` keeps it saved but stops serving and tracking it |
+| `DELETE /api/v1/admin/mcp/{namespace}` | Remove an MCP server |
+| `POST /api/v1/admin/mcp/{namespace}/test` | Connect to a draft (request body) or saved server and list its tools, without saving |
+| `GET /api/v1/admin/roles` | List roles |
+| `GET /api/v1/admin/roles/{role}` | Read one role |
+| `PUT /api/v1/admin/roles/{role}` | Create or replace a role |
+| `DELETE /api/v1/admin/roles/{role}` | Remove a role |
+| `GET /api/v1/admin/providers` | List providers |
+| `GET /api/v1/admin/providers/{provider}` | Read one provider |
+| `PUT /api/v1/admin/providers/{provider}` | Create or replace a provider |
+| `DELETE /api/v1/admin/providers/{provider}` | Remove a provider |

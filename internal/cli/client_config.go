@@ -24,29 +24,55 @@ var SupportedClients = []string{
 	"chezmoi",
 }
 
+// snippetVars holds the normalized values substituted into client snippets.
+type snippetVars struct {
+	baseURL, token, model, smallModel string
+}
+
+func normalizeOptions(opts ClientConfigOptions) snippetVars {
+	v := snippetVars{
+		baseURL:    strings.TrimRight(strings.TrimSpace(opts.BaseURL), "/"),
+		token:      strings.TrimSpace(opts.Token),
+		model:      strings.TrimSpace(opts.Model),
+		smallModel: strings.TrimSpace(opts.SmallModel),
+	}
+	if v.baseURL == "" {
+		v.baseURL = "http://127.0.0.1:8900"
+	}
+	if v.token == "" {
+		v.token = "${WAYGATE_API_KEY}"
+	}
+	if v.model == "" {
+		v.model = "deep"
+	}
+	if v.smallModel == "" {
+		v.smallModel = "fast"
+	}
+	return v
+}
+
+var snippetRenderers = map[string]func(snippetVars) string{
+	"claude":      claudeSnippet,
+	"codex":       codexSnippet,
+	"antigravity": antigravitySnippet,
+	"opencode":    opencodeSnippet,
+	"hermes":      hermesSnippet,
+	"chezmoi":     chezmoiSnippet,
+}
+
 // GenerateClientConfig renders a ready-to-paste client configuration snippet
 // for the requested coding harness or dotfiles manager.
 func GenerateClientConfig(opts ClientConfigOptions) (string, error) {
-	baseURL := strings.TrimRight(strings.TrimSpace(opts.BaseURL), "/")
-	if baseURL == "" {
-		baseURL = "http://127.0.0.1:8900"
+	render, ok := snippetRenderers[strings.ToLower(strings.TrimSpace(opts.Client))]
+	if !ok {
+		return "", fmt.Errorf("unsupported client %q (supported: %s)", opts.Client, strings.Join(SupportedClients, ", "))
 	}
-	token := strings.TrimSpace(opts.Token)
-	if token == "" {
-		token = "${WAYGATE_API_KEY}"
-	}
-	model := strings.TrimSpace(opts.Model)
-	if model == "" {
-		model = "deep"
-	}
-	smallModel := strings.TrimSpace(opts.SmallModel)
-	if smallModel == "" {
-		smallModel = "fast"
-	}
+	return render(normalizeOptions(opts)), nil
+}
 
-	switch strings.ToLower(strings.TrimSpace(opts.Client)) {
-	case "claude":
-		return fmt.Sprintf(`# Claude Code — MCP (.mcp.json) + Anthropic-compatible base URL
+// claudeSnippet renders the Claude Code .mcp.json entry plus optional Anthropic base URL exports.
+func claudeSnippet(v snippetVars) string {
+	return fmt.Sprintf(`# Claude Code — MCP (.mcp.json) + Anthropic-compatible base URL
 # Add to ~/.claude.json or project .mcp.json:
 {
   "mcpServers": {
@@ -63,10 +89,12 @@ func GenerateClientConfig(opts ClientConfigOptions) (string, error) {
 # Optional: route Claude Code model calls through Waygate:
 export ANTHROPIC_BASE_URL="%s"
 export ANTHROPIC_AUTH_TOKEN="%s"
-`, baseURL, token, baseURL, token), nil
+`, v.baseURL, v.token, v.baseURL, v.token)
+}
 
-	case "codex":
-		return fmt.Sprintf(`# Codex CLI — ~/.codex/config.toml
+// codexSnippet renders the Codex CLI ~/.codex/config.toml provider and MCP entries.
+func codexSnippet(v snippetVars) string {
+	return fmt.Sprintf(`# Codex CLI — ~/.codex/config.toml
 model = "%s"
 model_provider = "waygate"
 
@@ -79,10 +107,12 @@ wire_api = "chat"
 [mcp_servers.waygate]
 url = "%s/mcp"
 bearer_token_env_var = "WAYGATE_API_KEY"
-`, model, baseURL, baseURL), nil
+`, v.model, v.baseURL, v.baseURL)
+}
 
-	case "antigravity":
-		return fmt.Sprintf(`# Antigravity — ~/.gemini/antigravity/mcp_config.json
+// antigravitySnippet renders the Antigravity mcp_config.json entry plus model endpoint notes.
+func antigravitySnippet(v snippetVars) string {
+	return fmt.Sprintf(`# Antigravity — ~/.gemini/antigravity/mcp_config.json
 {
   "mcpServers": {
     "waygate": {
@@ -97,10 +127,12 @@ bearer_token_env_var = "WAYGATE_API_KEY"
 # OpenAI-compatible model endpoint:
 #   Base URL: %s/v1
 #   API Key:  %s
-`, baseURL, token, baseURL, token), nil
+`, v.baseURL, v.token, v.baseURL, v.token)
+}
 
-	case "opencode":
-		return fmt.Sprintf(`// OpenCode — ~/.config/opencode/opencode.jsonc
+// opencodeSnippet renders the OpenCode opencode.jsonc provider and remote MCP entries.
+func opencodeSnippet(v snippetVars) string {
+	return fmt.Sprintf(`// OpenCode — ~/.config/opencode/opencode.jsonc
 // Routes model calls and network MCP tools through Waygate while preserving
 // any local stdio MCP servers (e.g. serena, playwright, headroom) alongside it.
 {
@@ -133,10 +165,12 @@ bearer_token_env_var = "WAYGATE_API_KEY"
     // Preserve your local stdio MCP entries here (e.g. serena, playwright, headroom)
   }
 }
-`, baseURL, token, model, model, smallModel, smallModel, model, smallModel, baseURL, token), nil
+`, v.baseURL, v.token, v.model, v.model, v.smallModel, v.smallModel, v.model, v.smallModel, v.baseURL, v.token)
+}
 
-	case "hermes":
-		return fmt.Sprintf(`# Hermes — ~/.hermes/config.yaml (Linux workstation & macOS)
+// hermesSnippet renders the Hermes ~/.hermes/config.yaml model and MCP entries.
+func hermesSnippet(v snippetVars) string {
+	return fmt.Sprintf(`# Hermes — ~/.hermes/config.yaml (Linux workstation & macOS)
 model:
   provider: custom
   base_url: "%s/v1"
@@ -149,10 +183,12 @@ mcp_servers:
     url: "%s/mcp"
     headers:
       Authorization: "Bearer %s"
-`, baseURL, token, model, smallModel, baseURL, token), nil
+`, v.baseURL, v.token, v.model, v.smallModel, v.baseURL, v.token)
+}
 
-	case "chezmoi":
-		return fmt.Sprintf(`# chezmoi templates (drop into your machine-setup repo to keep Linux & macOS in lockstep)
+// chezmoiSnippet renders the chezmoi templates for the OpenCode and Hermes configs.
+func chezmoiSnippet(v snippetVars) string {
+	return fmt.Sprintf(`# chezmoi templates (drop into your machine-setup repo to keep Linux & macOS in lockstep)
 # Expects .waygate_url and .waygate_token in ~/.config/chezmoi/chezmoi.toml (or env vars).
 
 # --- dot_config/opencode/opencode.jsonc.tmpl ---
@@ -200,9 +236,5 @@ mcp_servers:
     url: "{{ .waygate_url | default %q }}/mcp"
     headers:
       Authorization: "Bearer {{ .waygate_token | default "${WAYGATE_API_KEY}" }}"
-`, baseURL, model, model, smallModel, smallModel, model, smallModel, baseURL, baseURL, model, smallModel, baseURL), nil
-
-	default:
-		return "", fmt.Errorf("unsupported client %q (supported: %s)", opts.Client, strings.Join(SupportedClients, ", "))
-	}
+`, v.baseURL, v.model, v.model, v.smallModel, v.smallModel, v.model, v.smallModel, v.baseURL, v.baseURL, v.model, v.smallModel, v.baseURL)
 }
