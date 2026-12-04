@@ -1,35 +1,5 @@
 // arc:likec4:begin
 // Generated deterministically by 'arc sync'. Manual notes outside these markers are preserved.
-specification {
-  element system {
-    style {
-      shape rectangle
-    }
-  }
-  element container {
-    style {
-      shape rectangle
-    }
-  }
-  element component {
-    style {
-      shape component
-    }
-  }
-  element module {
-    style {
-      shape rectangle
-    }
-  }
-  element store {
-    style {
-      shape storage
-    }
-  }
-  relationship uses
-  relationship writes
-}
-
 model {
   Waygate = system 'Waygate' {
     description 'TODO: 3-5 lines on what the system does and for whom.'
@@ -71,27 +41,69 @@ model {
     }
   }
 
-  Waygate.cli -[uses]-> Waygate.config 'imports (1)'
-  Waygate.health -[uses]-> Waygate.config 'imports (2)'
-  Waygate.mcp -[uses]-> Waygate.config 'imports (5)'
-  Waygate.router -[uses]-> Waygate.config 'imports (1)'
-  Waygate.server -[uses]-> Waygate.config 'imports (2)'
-  Waygate.server -[uses]-> Waygate.health 'imports (1)'
-  Waygate.server -[uses]-> Waygate.mcp 'imports (2)'
-  Waygate.server -[uses]-> Waygate.router 'imports (1)'
-  Waygate.server -[uses]-> Waygate.state 'imports (1)'
-  Waygate.server -[uses]-> Waygate.ui 'imports (1)'
-  Waygate.state -[uses]-> Waygate.config 'imports (1)'
-  Waygate.ui -[uses]-> Waygate.config 'imports (1)'
-  Waygate.ui -[uses]-> Waygate.health 'imports (1)'
-  Waygate.ui -[uses]-> Waygate.mcp 'imports (1)'
-  Waygate.waygate -[uses]-> Waygate.cli 'imports (1)'
-  Waygate.waygate -[uses]-> Waygate.config 'imports (1)'
-  Waygate.waygate -[uses]-> Waygate.health 'imports (1)'
-  Waygate.waygate -[uses]-> Waygate.mcp 'imports (1)'
-  Waygate.waygate -[uses]-> Waygate.router 'imports (1)'
-  Waygate.waygate -[uses]-> Waygate.server 'imports (1)'
-  Waygate.waygate -[uses]-> Waygate.state 'imports (1)'
+  Waygate.cli -[uses]-> Waygate.config {
+    description 'imports (1)'
+  }
+  Waygate.health -[uses]-> Waygate.config {
+    description 'imports (2)'
+  }
+  Waygate.mcp -[uses]-> Waygate.config {
+    description 'imports (5)'
+  }
+  Waygate.router -[uses]-> Waygate.config {
+    description 'imports (1)'
+  }
+  Waygate.server -[uses]-> Waygate.config {
+    description 'imports (2)'
+  }
+  Waygate.server -[uses]-> Waygate.health {
+    description 'imports (1)'
+  }
+  Waygate.server -[uses]-> Waygate.mcp {
+    description 'imports (2)'
+  }
+  Waygate.server -[uses]-> Waygate.router {
+    description 'imports (1)'
+  }
+  Waygate.server -[uses]-> Waygate.state {
+    description 'imports (1)'
+  }
+  Waygate.server -[uses]-> Waygate.ui {
+    description 'imports (1)'
+  }
+  Waygate.state -[uses]-> Waygate.config {
+    description 'imports (1)'
+  }
+  Waygate.ui -[uses]-> Waygate.config {
+    description 'imports (1)'
+  }
+  Waygate.ui -[uses]-> Waygate.health {
+    description 'imports (1)'
+  }
+  Waygate.ui -[uses]-> Waygate.mcp {
+    description 'imports (1)'
+  }
+  Waygate.waygate -[uses]-> Waygate.cli {
+    description 'imports (1)'
+  }
+  Waygate.waygate -[uses]-> Waygate.config {
+    description 'imports (1)'
+  }
+  Waygate.waygate -[uses]-> Waygate.health {
+    description 'imports (1)'
+  }
+  Waygate.waygate -[uses]-> Waygate.mcp {
+    description 'imports (1)'
+  }
+  Waygate.waygate -[uses]-> Waygate.router {
+    description 'imports (1)'
+  }
+  Waygate.waygate -[uses]-> Waygate.server {
+    description 'imports (1)'
+  }
+  Waygate.waygate -[uses]-> Waygate.state {
+    description 'imports (1)'
+  }
 }
 
 views {
