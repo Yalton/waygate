@@ -75,11 +75,15 @@ model {
 views {
   view index {
     title 'Waygate Architecture'
+    description 'How AI harnesses reach model providers and MCP servers through Waygate.'
     include *
+    autoLayout TopBottom
   }
 
   view daemonView of waygate.daemon {
     title 'Waygate Daemon Components'
+    description 'Components inside the Waygate daemon and how requests flow between them.'
     include *
+    autoLayout TopBottom
   }
 }
