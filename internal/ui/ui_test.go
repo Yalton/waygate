@@ -85,3 +85,35 @@ func TestStatusUIRendersRolesNamespacesAndHealth(t *testing.T) {
 		}
 	}
 }
+
+// Action buttons must sit in a flex wrapper inside the cell. A flex <td>
+// stops behaving as a table cell and its border drifts out of line with the
+// rest of the row (bead waygate-u0d).
+func TestActionCellsKeepTableCellDisplay(t *testing.T) {
+	cfg := &config.Config{
+		Providers: map[string]config.ProviderConfig{"local": {Type: "openai"}},
+		Roles:     map[string]config.RoleConfig{"fast": {Provider: "local", Model: "m"}},
+	}
+	sb := mcp.NewSwitchboard(config.MCPConfig{})
+	defer sb.Close()
+	h := Handler(DataProvider{
+		Config:       cfg,
+		Switchboard:  sb,
+		Health:       health.NewTracker(config.HealthConfig{WindowSize: 10, FailureThreshold: 2}, nil),
+		AdminEnabled: func() bool { return true },
+		IsAdmin:      func(*http.Request) bool { return true },
+	})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ui", nil))
+	body := rec.Body.String()
+
+	if strings.Contains(body, ".actions { display: flex") || strings.Contains(body, "td.actions { display: flex") {
+		t.Fatal("td.actions must not use display:flex; put the flex layout on an inner .actions-row")
+	}
+	cells := strings.Count(body, `<td class="actions">`)
+	rows := strings.Count(body, `<td class="actions">
+              <div class="actions-row">`)
+	if cells == 0 || cells != rows {
+		t.Fatalf("every action cell needs an .actions-row wrapper: %d cells, %d wrapped", cells, rows)
+	}
+}
