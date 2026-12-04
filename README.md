@@ -1,23 +1,87 @@
 # Waygate
 
-**Waygate** is a lightweight, single-binary **MCP Switchboard & Role-Based Model Gateway** built in Go on top of [Bifrost (`maximhq/bifrost`)](https://github.com/maximhq/bifrost) (Apache-2.0).
+**Waygate** is a single-binary **MCP switchboard and role-based model gateway** written in Go. It builds on [Bifrost (`maximhq/bifrost`)](https://github.com/maximhq/bifrost) (Apache-2.0).
 
-It gives every AI coding harness and automation (Claude Code, Codex, Antigravity, OpenCode, Hermes, headless container fleets) **one URL for all MCP tools** and **one URL for role-based LLM calls** — eliminating hardcoded IPs, ports, model strings, and 10-server `.mcp.json` files across machines.
+Every AI coding harness and automation (Claude Code, Codex, Antigravity, OpenCode, Hermes, headless container fleets) gets **one URL for all MCP tools** and **one URL for role-based LLM calls**. You no longer need hardcoded IPs, ports, model strings, or a ten-server `.mcp.json` on each machine.
 
-## Modes (Serena / Headroom Pattern)
+![Waygate control panel: MCP switchboard, model roles, providers and upstream health](docs/images/dashboard.png)
 
-- **Single-host mode (`waygate serve`):** Runs locally on one developer machine with a built-in Web UI, SQLite config/telemetry store, local/cloud LLM routing, and aggregated stdio/HTTP MCP servers.
-- **Server mode (`waygate serve --listen 0.0.0.0:8900`):** Runs on an always-on host so laptops, workstations, and container workers connect with a single URL and virtual bearer token.
+## What it does
 
-## Core Capabilities
+1. **Role-based LLM routing (via Bifrost).** Callers ask for an abstract role (`local-fast`, `local-deep`, `frontier`, `embed`) over an OpenAI- or Anthropic-compatible `/v1` API. Swapping the model behind a role is one config change in Waygate, with no code edits in the repositories that call it. Roles can fall back to other providers.
+2. **Unified MCP switchboard.** Waygate aggregates upstream Streamable HTTP and stdio MCP servers behind one `/mcp` endpoint. Tools are namespaced as `<namespace>__<tool>` (for example `memory__search_nodes`), and each virtual key can be limited to certain namespaces. Upstream bearer tokens stay on the Waygate host.
+3. **Call health and failure webhooks.** Waygate tracks latency, error rates and consecutive failures for every upstream. It can send deduplicated FIRING/RESOLVED webhooks (generic JSON, `ntfy`, or an operation map) when a tool server or model backend breaks.
+4. **Live control plane.** MCP servers, roles and providers can be added, edited, tested and removed at runtime from the web UI, the admin API or the CLI. Changes apply without a restart and persist to a JSON state file that overlays the YAML config.
 
-1. **Role-Based LLM Routing (via Bifrost):**
-   - Callers request abstract roles (`local-fast`, `local-deep`, `frontier`, `embed`) over an OpenAI/Anthropic-compatible `/v1` API.
-   - Swapping a local or hosted model changes **one config entry in Waygate** — zero repository code edits.
-2. **Unified MCP Switchboard:**
-   - Aggregates upstream HTTP and stdio MCP servers behind `/mcp` under clean tool namespaces (`beelze.*`, `shorts.*`, `mlbox.*`, `arc.*`, `opmodel.*`) with per-client scope filtering.
-   - Zero hardcoded service IPs or scattered upstream bearer tokens on client machines.
-3. **Built-In Call Health & Failure Webhooks:**
-   - Tracks per-upstream latency, error rates, and consecutive failures; optionally emits deduplicated incident webhooks (e.g., to an operation map or `ntfy`) when an upstream tool or model backend breaks.
+## Add MCP servers from the web UI
 
-See [SPEC.md](SPEC.md) for the architecture and initial implementation plan.
+Sign in to `/ui` with the admin token, then click **+ Add MCP Server**. Pick `http` and give a URL, or pick `stdio` and give the command line. **Test Connection** starts the server and lists the tools it found before you save.
+
+![Add MCP Server dialog with a successful connection test listing nine discovered tools](docs/images/add-mcp.png)
+
+After you save, the new namespace's tools are available on `/mcp` right away. The same works from a terminal:
+
+```bash
+waygate mcp add docs http://docs-host:9100/mcp --bearer '${DOCS_MCP_TOKEN}' --description "Docs search"
+waygate mcp test docs
+waygate mcp list
+```
+
+## Quick start
+
+```bash
+go build -o waygate ./cmd/waygate
+cp waygate.example.yaml waygate.yaml   # edit providers, roles and MCP servers
+
+export WAYGATE_ADMIN_TOKEN=change-me          # unlocks /ui editing and /api/v1/admin/*
+export WAYGATE_CLIENT_KEY=wg-your-client-key  # virtual key that clients send
+export WAYGATE_STATE_FILE=./waygate-state.json # keeps runtime edits across restarts
+
+./waygate serve --config waygate.yaml
+```
+
+Open <http://127.0.0.1:8900/ui>. `GET /healthz` and `GET /readyz` report liveness and readiness.
+
+Values in the YAML file may use `${ENV_VAR}` and `${ENV_VAR:-default}`, so no hosts or secrets need to be written into it.
+
+### Modes
+
+- **Single host:** `waygate serve` listens on `127.0.0.1:8900` for one machine.
+- **Server:** `waygate serve --listen 0.0.0.0:8900` on an always-on host, so laptops, workstations and container workers share one URL and authenticate with virtual bearer keys. The repository includes a `Dockerfile`.
+
+## Connect a client
+
+`waygate client-config` prints a ready-to-paste snippet for `claude`, `codex`, `antigravity`, `opencode`, `hermes` or `chezmoi`:
+
+```bash
+waygate client-config --client claude --url http://waygate-host:8900 --token '${WAYGATE_API_KEY}'
+```
+
+For Claude Code this produces:
+
+```json
+{
+  "mcpServers": {
+    "waygate": {
+      "type": "http",
+      "url": "http://waygate-host:8900/mcp",
+      "headers": { "Authorization": "Bearer ${WAYGATE_API_KEY}" }
+    }
+  }
+}
+```
+
+plus optional `ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN` exports to route model calls through Waygate.
+
+## HTTP surface
+
+| Path | Auth | Purpose |
+| --- | --- | --- |
+| `POST /v1/chat/completions`, `/v1/messages`, `/v1/embeddings`, `GET /v1/models` | virtual key | Role-based model calls (OpenAI and Anthropic formats) |
+| `POST /mcp` | virtual key | Aggregated MCP switchboard (Streamable HTTP) |
+| `GET /api/v1/catalog` | virtual key | Tool catalog and upstream health |
+| `/api/v1/admin/{mcp,roles,providers}/...` | admin token | Runtime create, update, delete and test |
+| `GET /ui` | none to view, admin token to edit | Control panel |
+| `GET /healthz`, `GET /readyz` | none | Liveness and readiness |
+
+See [SPEC.md](SPEC.md) for the design and [ARCHITECTURE.md](ARCHITECTURE.md) for the module map.
