@@ -1,6 +1,7 @@
 # Architecture gate. Adapted from 'arc init --ci gitea' output and owned by this
 # repo; edit it here instead of regenerating it.
-# Installs the latest arc on each run.
+# Installs arc from its main branch on each run. Not @latest: that resolves to
+# the stale v0.1.0 tag, which rejects newer registry keys such as analyzers.
 name: arc
 on:
   push:
@@ -22,7 +23,7 @@ jobs:
           go-version: stable
           cache: false
       - name: Install arc
-        run: go install github.com/Yalton/arc/cmd/arc@latest
+        run: go install github.com/Yalton/arc/cmd/arc@main
       - name: arc gate (pull request)
         if: github.event_name == 'pull_request'
         env:
