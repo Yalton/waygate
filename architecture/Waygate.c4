@@ -1,0 +1,119 @@
+// arc:likec4:begin
+// Generated deterministically by 'arc sync'. Manual notes outside these markers are preserved.
+specification {
+  element system {
+    style {
+      shape rectangle
+    }
+  }
+  element container {
+    style {
+      shape rectangle
+    }
+  }
+  element component {
+    style {
+      shape component
+    }
+  }
+  element module {
+    style {
+      shape rectangle
+    }
+  }
+  element store {
+    style {
+      shape storage
+    }
+  }
+  relationship uses
+  relationship writes
+}
+
+model {
+  Waygate = system 'Waygate' {
+    description 'TODO: 3-5 lines on what the system does and for whom.'
+    waygate = component 'Waygate' {
+      description 'TODO'
+      technology '1 files, 0 symbols'
+    }
+    cli = component 'Cli' {
+      description 'TODO'
+      technology '2 files, 7 symbols'
+    }
+    config = component 'Config' {
+      description 'TODO'
+      technology '1 files, 29 symbols'
+    }
+    health = component 'Health' {
+      description 'TODO'
+      technology '2 files, 22 symbols'
+    }
+    mcp = component 'Mcp' {
+      description 'TODO'
+      technology '5 files, 36 symbols'
+    }
+    router = component 'Router' {
+      description 'TODO'
+      technology '1 files, 19 symbols'
+    }
+    server = component 'Server' {
+      description 'TODO'
+      technology '2 files, 7 symbols'
+    }
+    state = component 'State' {
+      description 'TODO'
+      technology '1 files, 11 symbols'
+    }
+    ui = component 'Ui' {
+      description 'TODO'
+      technology '2 files, 7 symbols'
+    }
+  }
+
+  Waygate.cli -[uses]-> Waygate.config 'imports (1)'
+  Waygate.health -[uses]-> Waygate.config 'imports (2)'
+  Waygate.mcp -[uses]-> Waygate.config 'imports (5)'
+  Waygate.router -[uses]-> Waygate.config 'imports (1)'
+  Waygate.server -[uses]-> Waygate.config 'imports (2)'
+  Waygate.server -[uses]-> Waygate.health 'imports (1)'
+  Waygate.server -[uses]-> Waygate.mcp 'imports (2)'
+  Waygate.server -[uses]-> Waygate.router 'imports (1)'
+  Waygate.server -[uses]-> Waygate.state 'imports (1)'
+  Waygate.server -[uses]-> Waygate.ui 'imports (1)'
+  Waygate.state -[uses]-> Waygate.config 'imports (1)'
+  Waygate.ui -[uses]-> Waygate.config 'imports (1)'
+  Waygate.ui -[uses]-> Waygate.health 'imports (1)'
+  Waygate.ui -[uses]-> Waygate.mcp 'imports (1)'
+  Waygate.waygate -[uses]-> Waygate.cli 'imports (1)'
+  Waygate.waygate -[uses]-> Waygate.config 'imports (1)'
+  Waygate.waygate -[uses]-> Waygate.health 'imports (1)'
+  Waygate.waygate -[uses]-> Waygate.mcp 'imports (1)'
+  Waygate.waygate -[uses]-> Waygate.router 'imports (1)'
+  Waygate.waygate -[uses]-> Waygate.server 'imports (1)'
+  Waygate.waygate -[uses]-> Waygate.state 'imports (1)'
+}
+
+views {
+  view index {
+    title 'Waygate — L4 Components (1/3)'
+    description 'Config, Mcp, Server, Health, Ui, Cli and their direct dependencies'
+    include Waygate.config, Waygate.mcp, Waygate.server, Waygate.health, Waygate.ui, Waygate.cli, Waygate.router
+    autoLayout TopBottom
+  }
+
+  view slice_2 {
+    title 'Waygate — L4 Components (2/3)'
+    description 'Waygate, Router, State and their direct dependencies'
+    include Waygate.waygate, Waygate.router, Waygate.state, Waygate.config, Waygate.server
+    autoLayout TopBottom
+  }
+
+  view slice_3 {
+    title 'Waygate — L4 Components (3/3)'
+    description 'Import links not drawn on the other views'
+    include Waygate.waygate, Waygate.cli, Waygate.health, Waygate.mcp
+    autoLayout TopBottom
+  }
+}
+// arc:likec4:end
