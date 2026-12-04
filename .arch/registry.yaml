@@ -1,0 +1,179 @@
+# arc architecture registry (SPEC.md, "Registry schema").
+# Source of truth for concepts, boundaries, flags and removals. After editing,
+# run 'arc validate' and 'arc render'.
+version: 1
+
+system:
+  name: "Waygate"
+  summary: |
+    TODO: 3-5 lines on what the system does and for whom.
+
+# Things this system deliberately does not do; triage matches keywords.
+#   - id: no-web-ui
+#     text: No browser UI; operators use the CLI.
+#     keywords: [web ui, dashboard, frontend]
+non_goals: []
+
+# Files never subject to placement checks.
+ignore:
+  - "**/*_test.go"
+  - "**/testdata/**"
+  - "**/test_*.py"
+  - "**/*_test.py"
+  - "**/conftest.py"
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+  - "**/*.test.tsx"
+  - "**/*.spec.tsx"
+  - "**/*.test.js"
+  - "**/*.spec.js"
+  - "**/__tests__/**"
+  - "**/*Tests.cs"
+  - "**/*Test.cs"
+  - "**/Tests/**"
+  - "**/test_*.gd"
+  - "**/*_test.gd"
+  - "vendor/**"
+  - "node_modules/**"
+  - "**/node_modules/**"
+  - "**/__pycache__/**"
+  - "architecture/**"
+  - "likec4.config.json"
+  - "docs/**"
+  - "*.md"
+  - "README*"
+  - "LICENSE*"
+  - ".arch/**"
+  - ".beads/**"
+  - ".beads.*/**"
+  - ".worktrees/**"
+  - ".claude/**"
+  - ".codex/**"
+  - ".opencode/**"
+  - ".gemini/**"
+  - ".serena/**"
+  - ".github/**"
+  - ".gitea/**"
+  - ".forgejo/**"
+  - ".gitignore"
+  - ".gitattributes"
+  - ".fleet.json"
+  - ".env.example"
+  - "*.example.yaml"
+  - "Dockerfile*"
+  - "compose*.yaml"
+  - "compose*.yml"
+  - "docker-compose*.yml"
+  - "Makefile"
+  - "Justfile"
+  - "go.mod"
+  - "go.sum"
+  - "pyproject.toml"
+  - "uv.lock"
+  - "Cargo.toml"
+  - "Cargo.lock"
+  - "package.json"
+  - "package-lock.json"
+  - "pnpm-lock.yaml"
+  - "tsconfig*.json"
+  - "*.csproj"
+  - "*.sln"
+  - "project.godot"
+  - "**/*.uid"
+  - "**/*.import"
+
+# One entry per domain concept. Each file may be owned by at most one concept,
+# and every glob in paths must match at least one file.
+#   - id: goal
+#     name: Goal
+#     summary: The only representation of an operator goal.
+#     paths: ["internal/goal/**"]
+#     storage: [goals]          # tables / collections / buckets
+#     env: [GOAL_DB_URL]        # env var names owned
+#     aliases: [objective]
+#     reason: Why it exists and why no existing concept could own it.
+#     rules:
+#       - Short, agent-facing rule.
+# Drafts proposed by 'arc init --scan': refine, then drop draft: true.
+concepts:
+  - id: "waygate"
+    name: "Waygate"
+    summary: TODO
+    paths: ["cmd/waygate/**"]
+    draft: true
+  - id: "cli"
+    name: "Cli"
+    summary: TODO
+    paths: ["internal/cli/**"]
+    draft: true
+  - id: "config"
+    name: "Config"
+    summary: TODO
+    paths: ["internal/config/**"]
+    draft: true
+  - id: "health"
+    name: "Health"
+    summary: TODO
+    paths: ["internal/health/**"]
+    draft: true
+  - id: "mcp"
+    name: "Mcp"
+    summary: TODO
+    paths: ["internal/mcp/**"]
+    draft: true
+  - id: "router"
+    name: "Router"
+    summary: TODO
+    paths: ["internal/router/**"]
+    draft: true
+  - id: "server"
+    name: "Server"
+    summary: TODO
+    paths: ["internal/server/**"]
+    draft: true
+  - id: "state"
+    name: "State"
+    summary: TODO
+    paths: ["internal/state/**"]
+    draft: true
+  - id: "ui"
+    name: "Ui"
+    summary: TODO
+    paths: ["internal/ui/**"]
+    draft: true
+
+# Import restrictions: files matching from may not depend on files matching deny.
+#   - id: writes-through-actions
+#     from: ["internal/api/**"]
+#     deny: ["internal/store/**"]
+#     reason: All writes go through internal/actions.
+boundaries: []
+
+# Feature flags; each names its owning concept and an expiry date.
+#   - name: USE_NEW_SCHEDULER
+#     concept: scheduler
+#     purpose: Gate the v2 scheduler during rollout.
+#     expires: 2026-12-01
+flags: []
+
+# Code scheduled for deletion.
+#   - id: old-queue
+#     what: internal/queue (v1 job queue)
+#     paths: ["internal/queue/**"]
+#     replaced_by: scheduler
+#     remove_by: 2026-11-15
+removals: []
+
+limits:
+  file_lines: 1000
+  function_lines: 150
+
+# External tools run by 'arc gate'.
+#   - id: staticcheck
+#     command: ["staticcheck", "./..."]
+#     baseline: true
+checks: []
+
+# true when the repository tracks work in beads: the agent snippet then asks
+# for the bead fields 'arc triage' checks.
+beads: true
