@@ -55,6 +55,9 @@ type MCPRow struct {
 	LastError      string
 	HasAuthHeader  bool
 	TimeoutSeconds int
+	// Disabled is true when the server is configured with enabled: false, so
+	// it has no live tools and is not probed.
+	Disabled bool
 }
 
 // PageData holds the view model rendered into templates/index.html.
@@ -220,6 +223,7 @@ func BuildPageData(r *http.Request, dp DataProvider) PageData {
 					row.Endpoint = red.URL
 				}
 				row.TimeoutSeconds = red.TimeoutSeconds
+				row.Disabled = !srv.IsEnabled()
 				for k, v := range red.Headers {
 					if v != "" && config.IsSensitiveHeader(k) {
 						row.HasAuthHeader = true

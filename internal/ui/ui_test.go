@@ -117,3 +117,26 @@ func TestActionCellsKeepTableCellDisplay(t *testing.T) {
 		t.Fatalf("every action cell needs an .actions-row wrapper: %d cells, %d wrapped", cells, rows)
 	}
 }
+
+func TestDisabledMCPShowsDisabledBadge(t *testing.T) {
+	cfg := &config.Config{MCP: config.MCPConfig{Servers: map[string]config.MCPServerConfig{
+		"parked": {Transport: "http", URL: "http://127.0.0.1:9/mcp", Enabled: boolPtr(false)},
+	}}}
+	sb := mcp.NewSwitchboard(cfg.MCP)
+	defer sb.Close()
+	h := Handler(DataProvider{
+		Config:       cfg,
+		Switchboard:  sb,
+		Health:       health.NewTracker(config.HealthConfig{WindowSize: 10, FailureThreshold: 2}, nil),
+		AdminEnabled: func() bool { return true },
+		IsAdmin:      func(*http.Request) bool { return true },
+	})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ui", nil))
+	body := rec.Body.String()
+	row := body[strings.Index(body, "<code>parked</code>"):]
+	row = row[:strings.Index(row, "</tr>")]
+	if !strings.Contains(row, ">disabled</span>") || strings.Contains(row, ">ok</span>") {
+		t.Fatalf("expected a disabled badge and no ok badge for a disabled server, row: %s", row)
+	}
+}

@@ -120,6 +120,15 @@ func (t *Tracker) Register(kind, name, healthURL string) {
 	}
 }
 
+// Unregister stops tracking kind/name, for an upstream that was deleted or
+// disabled at runtime. It emits no event, so an alert that is still firing
+// for it is not resolved by this call.
+func (t *Tracker) Unregister(kind, name string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	delete(t.records, recordKey(kind, name))
+}
+
 // Record records a single call or probe outcome for kind/name and emits a
 // deduplicated FIRING or RESOLVED event if the upstream crossed a threshold.
 func (t *Tracker) Record(kind, name string, err error) *Event {

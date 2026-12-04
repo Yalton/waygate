@@ -142,3 +142,18 @@ func TestTrackerProbeOnce(t *testing.T) {
 		t.Fatalf("expected healthy after probe recovery, got %+v", snap)
 	}
 }
+
+func TestTrackerUnregisterDropsUpstream(t *testing.T) {
+	tr := NewTracker(config.HealthConfig{WindowSize: 5, FailureThreshold: 2}, nil)
+	tr.Register("mcp", "docs", "")
+	tr.Register("mcp", "keep", "")
+	tr.Record("mcp", "docs", errors.New("down"))
+
+	tr.Unregister("mcp", "docs")
+	tr.Unregister("mcp", "never-registered") // no-op
+
+	snap := tr.Snapshot()
+	if len(snap) != 1 || snap[0].Name != "keep" {
+		t.Fatalf("expected only %q after Unregister, got %+v", "keep", snap)
+	}
+}

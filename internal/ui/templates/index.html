@@ -163,7 +163,9 @@
       border: 1px solid var(--border);
       border-radius: 12px;
       width: 100%;
-      max-width: 540px;
+      max-width: 600px;
+      max-height: calc(100vh - 32px);
+      overflow-y: auto;
       padding: 20px;
       box-shadow: 0 20px 50px rgba(0,0,0,0.5);
     }
@@ -175,6 +177,9 @@
     }
     .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
     .checkbox-row { display: flex; align-items: center; gap: 8px; font-size: 0.86rem; margin-top: 6px; }
+    .kv-rows { display: flex; flex-direction: column; gap: 6px; }
+    .kv-row { display: grid; grid-template-columns: 1fr 1.4fr auto; gap: 6px; }
+    .field-hint { font-size: 0.74rem; color: var(--muted); margin-top: 4px; }
     .modal-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
     .test-box {
       background: var(--panel-2);
@@ -262,12 +267,12 @@
             <td><code>{{ .Transport }}</code></td>
             <td><code>{{ .Endpoint }}</code>{{ if .HasAuthHeader }} <span class="badge badge-unknown">auth ••••••••</span>{{ end }}</td>
             <td>{{ .ToolCount }}</td>
-            <td>{{ if .LastError }}<span class="badge badge-firing">error</span> <code>{{ .LastError }}</code>{{ else }}<span class="badge badge-healthy">ok</span>{{ end }}</td>
+            <td>{{ if .Disabled }}<span class="badge badge-unknown">disabled</span>{{ else if .LastError }}<span class="badge badge-firing">error</span> <code>{{ .LastError }}</code>{{ else }}<span class="badge badge-healthy">ok</span>{{ end }}</td>
             {{ if $.IsAdmin }}
             <td class="actions">
               <div class="actions-row">
                 <button class="secondary sm" onclick="testSavedMCP('{{ .Namespace }}')">Test</button>
-                <button class="secondary sm" onclick="openMCPModal('{{ .Namespace }}','{{ .Transport }}','{{ .Endpoint }}','{{ .Description }}',{{ .HasAuthHeader }},{{ .TimeoutSeconds }})">Edit</button>
+                <button class="secondary sm" onclick="openMCPModal('{{ .Namespace }}')">Edit</button>
                 <button class="danger sm" onclick="deleteMCP('{{ .Namespace }}')">Delete</button>
               </div>
             </td>
@@ -417,30 +422,47 @@
         </div>
         <div class="field">
           <label>Transport</label>
-          <select id="mcp-transport">
+          <select id="mcp-transport" onchange="syncMCPTransport()">
             <option value="http">http (Streamable HTTP)</option>
             <option value="stdio">stdio (Local Subprocess)</option>
           </select>
         </div>
       </div>
       <div class="field">
-        <label>URL (for http) or Command (for stdio)</label>
+        <label id="mcp-url-label">URL</label>
         <input id="mcp-url" type="text" placeholder="http://127.0.0.1:9100/mcp">
+        <div class="field-hint" id="mcp-url-hint">Streamable HTTP endpoint of the MCP server.</div>
       </div>
       <div class="field-row">
-        <div class="field">
-          <label>Bearer Token (optional; supports ${ENV_VAR})</label>
-          <input id="mcp-bearer" type="password" placeholder="Leave blank or •••••••• to keep">
+        <div class="field" id="mcp-bearer-field">
+          <label>Bearer Token (optional)</label>
+          <input id="mcp-bearer" type="password" autocomplete="new-password" placeholder="token or ${ENV_VAR}; •••••••• keeps saved">
         </div>
         <div class="field">
           <label>Timeout (seconds)</label>
           <input id="mcp-timeout" type="number" value="30">
         </div>
       </div>
+      <div class="field" id="mcp-headers-field">
+        <label>Extra Headers</label>
+        <div id="mcp-headers" class="kv-rows"></div>
+        <button class="secondary sm" type="button" onclick="addKVRow('mcp-headers','Header-Name','value or ${ENV_VAR}')">+ Header</button>
+      </div>
+      <div class="field" id="mcp-env-field">
+        <label>Environment Variables</label>
+        <div id="mcp-env" class="kv-rows"></div>
+        <button class="secondary sm" type="button" onclick="addKVRow('mcp-env','NAME','value or ${ENV_VAR}')">+ Variable</button>
+        <div class="field-hint">Saved values are shown as •••••••• and kept unless you change them.</div>
+      </div>
+      <div class="field">
+        <label>Health URL (optional)</label>
+        <input id="mcp-health" type="text" placeholder="http://127.0.0.1:9100/healthz">
+      </div>
       <div class="field">
         <label>Description</label>
         <input id="mcp-desc" type="text" placeholder="What tools this MCP provides">
       </div>
+      <label class="checkbox-row"><input id="mcp-enabled" type="checkbox" checked> Enabled (disabled servers stay saved but serve no tools)</label>
       <div id="mcp-test-result" class="test-box"></div>
       <div class="modal-footer">
         <button class="secondary" type="button" onclick="closeModal('mcp-modal')">Cancel</button>
@@ -592,38 +614,137 @@
     }
 
     // --- MCP ---
-    function openMCPModal(ns, transport, endpoint, desc, hasAuth, timeout) {
+    const MASKED = '••••••••';
+
+    // Split a command line into words, honouring single quotes, double quotes
+    // and backslash escapes, so arguments may contain spaces.
+    function splitCommandLine(line) {
+      const words = [];
+      let cur = '', inWord = false, quote = null;
+      for (let i = 0; i < line.length; i++) {
+        const c = line[i];
+        if (quote) {
+          if (c === quote) { quote = null; }
+          else if (c === '\\' && quote === '"' && i + 1 < line.length) { cur += line[++i]; }
+          else { cur += c; }
+        } else if (c === '"' || c === "'") { quote = c; inWord = true; }
+        else if (c === '\\' && i + 1 < line.length) { cur += line[++i]; inWord = true; }
+        else if (/\s/.test(c)) { if (inWord) { words.push(cur); cur = ''; inWord = false; } }
+        else { cur += c; inWord = true; }
+      }
+      if (quote) throw new Error('Unclosed ' + quote + ' quote in command');
+      if (inWord) words.push(cur);
+      return words;
+    }
+
+    // Inverse of splitCommandLine for showing a saved command in the form.
+    function joinCommandLine(words) {
+      return words.map(w => (w === '' || /[\s"'\\]/.test(w)) ? "'" + w.replace(/'/g, "'\\''") + "'" : w).join(' ');
+    }
+
+    function addKVRow(containerId, keyPlaceholder, valuePlaceholder, key, value) {
+      const row = document.createElement('div');
+      row.className = 'kv-row';
+      const k = document.createElement('input');
+      k.type = 'text'; k.placeholder = keyPlaceholder; k.value = key || ''; k.className = 'kv-key';
+      const v = document.createElement('input');
+      v.type = 'text'; v.placeholder = valuePlaceholder; v.value = value || ''; v.className = 'kv-value';
+      const rm = document.createElement('button');
+      rm.type = 'button'; rm.className = 'secondary sm'; rm.textContent = '✕'; rm.title = 'Remove';
+      rm.onclick = () => row.remove();
+      row.append(k, v, rm);
+      document.getElementById(containerId).appendChild(row);
+    }
+
+    function readKVRows(containerId) {
+      const out = {};
+      for (const row of document.getElementById(containerId).querySelectorAll('.kv-row')) {
+        const k = row.querySelector('.kv-key').value.trim();
+        if (k) out[k] = row.querySelector('.kv-value').value;
+      }
+      return out;
+    }
+
+    function syncMCPTransport() {
+      const stdio = document.getElementById('mcp-transport').value === 'stdio';
+      document.getElementById('mcp-url-label').textContent = stdio ? 'Command' : 'URL';
+      document.getElementById('mcp-url').placeholder = stdio ? 'npx -y @modelcontextprotocol/server-filesystem "/path/with spaces"' : 'http://127.0.0.1:9100/mcp';
+      document.getElementById('mcp-url-hint').textContent = stdio
+        ? 'Program and arguments. Quote an argument that contains spaces.'
+        : 'Streamable HTTP endpoint of the MCP server.';
+      document.getElementById('mcp-env-field').style.display = stdio ? '' : 'none';
+      document.getElementById('mcp-headers-field').style.display = stdio ? 'none' : '';
+      document.getElementById('mcp-bearer-field').style.display = stdio ? 'none' : '';
+    }
+
+    function fillMCPForm(ns, srv) {
+      srv = srv || {};
       document.getElementById('mcp-modal-title').textContent = ns ? ('Edit MCP: ' + ns) : 'Add MCP Server';
       const nsEl = document.getElementById('mcp-ns');
       nsEl.value = ns || '';
       nsEl.disabled = !!ns;
-      document.getElementById('mcp-transport').value = transport || 'http';
-      document.getElementById('mcp-url').value = endpoint || '';
-      document.getElementById('mcp-bearer').value = hasAuth ? '••••••••' : '';
-      document.getElementById('mcp-desc').value = desc || '';
-      document.getElementById('mcp-timeout').value = timeout || 30;
+      const transport = srv.transport || (srv.command ? 'stdio' : 'http');
+      document.getElementById('mcp-transport').value = transport;
+      document.getElementById('mcp-url').value = transport === 'stdio'
+        ? joinCommandLine([srv.command || ''].concat(srv.args || [])).trim()
+        : (srv.url || '');
+      const headers = Object.assign({}, srv.headers || {});
+      let bearer = '';
+      for (const k of Object.keys(headers)) {
+        if (k.toLowerCase() === 'authorization') { bearer = headers[k]; delete headers[k]; }
+      }
+      document.getElementById('mcp-bearer').value = bearer;
+      document.getElementById('mcp-timeout').value = srv.timeout_seconds || 30;
+      document.getElementById('mcp-health').value = srv.health_url || '';
+      document.getElementById('mcp-desc').value = srv.description || '';
+      document.getElementById('mcp-enabled').checked = srv.enabled !== false;
+      for (const id of ['mcp-headers', 'mcp-env']) document.getElementById(id).innerHTML = '';
+      for (const [k, v] of Object.entries(headers)) addKVRow('mcp-headers', 'Header-Name', 'value or ${ENV_VAR}', k, v);
+      for (const [k, v] of Object.entries(srv.env || {})) addKVRow('mcp-env', 'NAME', 'value or ${ENV_VAR}', k, v);
+      syncMCPTransport();
       const box = document.getElementById('mcp-test-result');
       box.style.display = 'none';
       box.textContent = '';
+    }
+
+    async function openMCPModal(ns) {
+      fillMCPForm(ns, null);
       document.getElementById('mcp-modal').classList.add('open');
+      if (!ns) return;
+      try {
+        const res = await api('GET', '/api/v1/admin/mcp/' + encodeURIComponent(ns));
+        fillMCPForm(ns, res.server);
+      } catch (err) {
+        closeModal('mcp-modal');
+        showToast('Could not load ' + ns + ': ' + err.message, true);
+      }
     }
 
     function buildMCPPayload() {
       const transport = document.getElementById('mcp-transport').value;
       const endpoint = document.getElementById('mcp-url').value.trim();
       const bearer = document.getElementById('mcp-bearer').value.trim();
-      const desc = document.getElementById('mcp-desc').value.trim();
-      const timeout = parseInt(document.getElementById('mcp-timeout').value, 10) || 30;
-      const payload = { transport, description: desc, timeout_seconds: timeout };
+      const payload = {
+        transport,
+        description: document.getElementById('mcp-desc').value.trim(),
+        timeout_seconds: parseInt(document.getElementById('mcp-timeout').value, 10) || 30,
+        enabled: document.getElementById('mcp-enabled').checked,
+      };
+      const healthURL = document.getElementById('mcp-health').value.trim();
+      if (healthURL) payload.health_url = healthURL;
       if (transport === 'stdio') {
-        const parts = endpoint.split(/\s+/).filter(Boolean);
+        const parts = splitCommandLine(endpoint);
         payload.command = parts[0] || '';
         if (parts.length > 1) payload.args = parts.slice(1);
+        const env = readKVRows('mcp-env');
+        if (Object.keys(env).length) payload.env = env;
       } else {
         payload.url = endpoint;
-      }
-      if (bearer) {
-        payload.headers = { Authorization: bearer === '••••••••' ? '••••••••' : (bearer.toLowerCase().startsWith('bearer ') ? bearer : 'Bearer ' + bearer) };
+        const headers = readKVRows('mcp-headers');
+        if (bearer) {
+          headers.Authorization = (bearer === MASKED || bearer.toLowerCase().startsWith('bearer ')) ? bearer : 'Bearer ' + bearer;
+        }
+        if (Object.keys(headers).length) payload.headers = headers;
       }
       return payload;
     }

@@ -238,8 +238,12 @@ func (s *Server) handleAdminPutMCP(w http.ResponseWriter, r *http.Request) {
 			refreshErr = err.Error()
 		}
 	}
-	if s.health != nil && effectiveSrv.IsEnabled() {
-		s.health.Register("mcp", ns, effectiveSrv.HealthURL)
+	if s.health != nil {
+		if effectiveSrv.IsEnabled() {
+			s.health.Register("mcp", ns, effectiveSrv.HealthURL)
+		} else {
+			s.health.Unregister("mcp", ns)
+		}
 	}
 
 	resp := map[string]any{
@@ -267,6 +271,9 @@ func (s *Server) handleAdminDeleteMCP(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.switchboard != nil {
 		s.switchboard.RemoveServer(ns)
+	}
+	if s.health != nil {
+		s.health.Unregister("mcp", ns)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": ns})
 }
@@ -505,6 +512,9 @@ func (s *Server) handleAdminDeleteProvider(w http.ResponseWriter, r *http.Reques
 	if err := s.router.Reload(r.Context(), eff); err != nil {
 		writeOpenAIError(w, http.StatusInternalServerError, "reload_error", err.Error())
 		return
+	}
+	if s.health != nil {
+		s.health.Unregister("provider", name)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": name})
 }

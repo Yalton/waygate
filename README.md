@@ -15,9 +15,9 @@ Every AI coding harness and automation (Claude Code, Codex, Antigravity, OpenCod
 
 ## Add MCP servers from the web UI
 
-Sign in to `/ui` with the admin token, then click **+ Add MCP Server**. Pick `http` and give a URL, or pick `stdio` and give the command line. **Test Connection** starts the server and lists the tools it found before you save.
+Sign in to `/ui` with the admin token, then click **+ Add MCP Server**. Pick `http` and give a URL, a bearer token and any extra headers, or pick `stdio` and give the command line (quote arguments that contain spaces) and any environment variables. Values may reference `${ENV_VAR}`. You can also set a health URL and turn a server off without deleting it. **Test Connection** starts the server and lists the tools it found before you save. Saved secrets are shown masked and are kept unless you change them.
 
-![Add MCP Server dialog with a successful connection test listing nine discovered tools](docs/images/add-mcp.png)
+![Add MCP Server dialog for a stdio server with a quoted path argument, an environment variable and a successful connection test](docs/images/add-mcp.png)
 
 After you save, the new namespace's tools are available on `/mcp` right away. The same works from a terminal:
 
