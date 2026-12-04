@@ -92,7 +92,8 @@ func NewStore(seed *config.Config, statePath string) (*Store, error) {
 	s := &Store{
 		seed:      seed.Clone(),
 		statePath: strings.TrimSpace(statePath),
-		lookupEnv: os.LookupEnv,
+		// nil makes the config.Expand* helpers fall back to the process environment.
+		lookupEnv: nil,
 	}
 	s.overlay.initMaps()
 

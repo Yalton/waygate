@@ -4,39 +4,48 @@ model {
   Waygate = system 'Waygate' {
     description 'Single-binary Go gateway that gives AI coding harnesses (Claude Code, Codex, OpenCode, Antigravity, Hermes) and headless workers one URL for MCP tools and one URL for LLM calls. It aggregates upstream HTTP and stdio MCP servers behind /mcp under namespaced tools, routes abstract model roles to local or hosted providers through Bifrost, tracks upstream health with alert webhooks, and is managed live through a web UI, admin API and CLI.'
     waygate = component 'Waygate' {
-      description 'TODO'
+      summary 'Binary entry point and composition root.'
+      description 'Binary entry point and composition root. Parses subcommands (serve, client-config, mcp, role, provider), loads config, and wires the router, MCP switchboard, health tracker, state store and HTTP server together.'
       technology '1 files, 0 symbols'
     }
     cli = component 'Cli' {
-      description 'TODO'
+      summary 'Client-side commands: generates ready-to-paste client configs for Claude Code, Codex, Antigravity, OpenCode, Hermes and chezmoi, …'
+      description 'Client-side commands: generates ready-to-paste client configs for Claude Code, Codex, Antigravity, OpenCode, Hermes and chezmoi, and drives a running Waygate\'s admin API for the mcp, role and provider subcommands.'
       technology '2 files, 7 symbols'
     }
     config = component 'Config' {
-      description 'TODO'
+      summary 'YAML config schema, ${VAR} and ${VAR:-default} interpolation, defaults, validation, secret redaction, and per-provider/MCP env expansion.'
+      description 'YAML config schema, ${VAR} and ${VAR:-default} interpolation, defaults, validation, secret redaction, and per-provider/MCP env expansion. Every other package takes its settings from these types.'
       technology '1 files, 29 symbols'
     }
     health = component 'Health' {
-      description 'TODO'
+      summary 'Rolling per-upstream success windows for model providers and MCP servers, optional /healthz probes, and deduplicated FIRING/RESOLVED webhooks (generic, ntfy, opmodel).'
+      description 'Rolling per-upstream success windows for model providers and MCP servers, optional /healthz probes, and deduplicated FIRING/RESOLVED webhooks (generic, ntfy, opmodel).'
       technology '2 files, 22 symbols'
     }
     mcp = component 'Mcp' {
-      description 'TODO'
+      summary 'MCP switchboard: runs Streamable HTTP and stdio upstreams, caches their tool lists, prefixes names as <namespace>__<tool>, enforces per-key namespace access, …'
+      description 'MCP switchboard: runs Streamable HTTP and stdio upstreams, caches their tool lists, prefixes names as <namespace>__<tool>, enforces per-key namespace access, and answers the aggregated JSON-RPC methods for /mcp.'
       technology '5 files, 36 symbols'
     }
     router = component 'Router' {
-      description 'TODO'
+      summary 'Role-based model routing on Bifrost: maps role names to provider/model targets with fallbacks, per-role default params and priority-header key selection, …'
+      description 'Role-based model routing on Bifrost: maps role names to provider/model targets with fallbacks, per-role default params and priority-header key selection, and reloads live when providers or roles change.'
       technology '1 files, 19 symbols'
     }
     server = component 'Server' {
-      description 'TODO'
+      summary 'HTTP surface: /v1 model endpoints, /mcp, the catalog, health and readiness, the admin CRUD API and UI login.'
+      description 'HTTP surface: /v1 model endpoints, /mcp, the catalog, health and readiness, the admin CRUD API and UI login. Authenticates virtual keys and the admin token. Routes are listed in SPEC.md section 3.'
       technology '2 files, 7 symbols'
     }
     state = component 'State' {
-      description 'TODO'
+      summary 'Persistent JSON overlay of runtime edits (MCP servers, roles, providers) on top of the YAML seed config.'
+      description 'Persistent JSON overlay of runtime edits (MCP servers, roles, providers) on top of the YAML seed config. Validates each change, writes the file atomically, and returns the new effective config.'
       technology '1 files, 11 symbols'
     }
     ui = component 'Ui' {
-      description 'TODO'
+      summary 'Server-rendered control panel at /ui (one embedded HTML template with inline JS) showing roles, providers, MCP namespaces and health, with admin forms that call the admin API.'
+      description 'Server-rendered control panel at /ui (one embedded HTML template with inline JS) showing roles, providers, MCP namespaces and health, with admin forms that call the admin API.'
       technology '2 files, 7 symbols'
     }
   }

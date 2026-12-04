@@ -328,175 +328,204 @@ func (s *Switchboard) HandleJSONRPC(ctx context.Context, raw []byte, vk *config.
 		return nil, true
 	}
 
-	switch req.Method {
-	case "initialize":
-		return marshalRPCResult(req.ID, map[string]any{
-			"protocolVersion": mcpProtocolVersion,
-			"capabilities": map[string]any{
-				"tools":     map[string]any{"listChanged": false},
-				"resources": map[string]any{"listChanged": false},
-				"prompts":   map[string]any{"listChanged": false},
-			},
-			"serverInfo": map[string]any{
-				"name":    "waygate",
-				"version": "0.1.0",
-			},
-		}), false
-
-	case "ping":
-		return marshalRPCResult(req.ID, map[string]any{}), false
-
-	case "tools/list":
-		tools := make([]Tool, 0)
-		for _, ns := range s.Namespaces() {
-			if !NamespaceAllowed(vk, ns) {
-				continue
-			}
-			nsTools, err := s.fetchToolsForNamespace(ctx, ns, false)
-			if err != nil {
-				continue
-			}
-			for _, t := range nsTools {
-				t.Name = PrefixName(ns, t.Name)
-				tools = append(tools, t)
-			}
-		}
-		return marshalRPCResult(req.ID, map[string]any{"tools": tools}), false
-
-	case "tools/call":
-		var params struct {
-			Name      string          `json:"name"`
-			Arguments json.RawMessage `json:"arguments,omitempty"`
-		}
-		if err := json.Unmarshal(req.Params, &params); err != nil || params.Name == "" {
-			return marshalRPCError(req.ID, -32602, "invalid params: tool name is required"), false
-		}
-		ns, localName, ok := ParseNamespacedName(params.Name)
-		if !ok {
-			return marshalRPCError(req.ID, -32602, fmt.Sprintf("tool name %q must be prefixed with <namespace>.<tool> or <namespace>__<tool>", params.Name)), false
-		}
-		if !NamespaceAllowed(vk, ns) {
-			return marshalRPCError(req.ID, -32003, fmt.Sprintf("namespace %q is not allowed for this virtual key", ns)), false
-		}
-		if _, exists := s.getEntry(ns); !exists {
-			return marshalRPCError(req.ID, -32602, fmt.Sprintf("unknown mcp namespace %q", ns)), false
-		}
-		// Resolve sanitized tool names back to the exact upstream name if cached.
-		if nsTools, err := s.fetchToolsForNamespace(ctx, ns, false); err == nil {
-			for _, t := range nsTools {
-				if t.Name == localName || PrefixName(ns, t.Name) == params.Name {
-					localName = t.Name
-					break
-				}
-			}
-		}
-		forwardParams, _ := json.Marshal(map[string]any{
-			"name":      localName,
-			"arguments": json.RawMessage(defaultJSONObject(params.Arguments)),
-		})
-		res, err := s.callUpstream(ctx, ns, "tools/call", forwardParams)
-		if err != nil {
-			return marshalRPCError(req.ID, -32000, err.Error()), false
-		}
-		return marshalRawRPCResult(req.ID, res), false
-
-	case "resources/list":
-		resources := make([]Resource, 0)
-		for _, ns := range s.Namespaces() {
-			if !NamespaceAllowed(vk, ns) {
-				continue
-			}
-			rawRes, err := s.callUpstream(ctx, ns, "resources/list", json.RawMessage(`{}`))
-			if err != nil {
-				continue
-			}
-			var lr struct {
-				Resources []Resource `json:"resources"`
-			}
-			if err := json.Unmarshal(rawRes, &lr); err != nil {
-				continue
-			}
-			for _, r := range lr.Resources {
-				r.Name = PrefixName(ns, r.Name)
-				r.URI = PrefixResourceURI(ns, r.URI)
-				resources = append(resources, r)
-			}
-		}
-		return marshalRPCResult(req.ID, map[string]any{"resources": resources}), false
-
-	case "resources/read":
-		var params struct {
-			URI string `json:"uri"`
-		}
-		if err := json.Unmarshal(req.Params, &params); err != nil || params.URI == "" {
-			return marshalRPCError(req.ID, -32602, "invalid params: uri is required"), false
-		}
-		ns, origURI, ok := ParseResourceURI(params.URI)
-		if !ok {
-			return marshalRPCError(req.ID, -32602, fmt.Sprintf("resource uri %q must use waygate://<namespace>/<uri>", params.URI)), false
-		}
-		if !NamespaceAllowed(vk, ns) {
-			return marshalRPCError(req.ID, -32003, fmt.Sprintf("namespace %q is not allowed for this virtual key", ns)), false
-		}
-		forwardParams, _ := json.Marshal(map[string]any{"uri": origURI})
-		res, err := s.callUpstream(ctx, ns, "resources/read", forwardParams)
-		if err != nil {
-			return marshalRPCError(req.ID, -32000, err.Error()), false
-		}
-		return marshalRawRPCResult(req.ID, res), false
-
-	case "prompts/list":
-		prompts := make([]Prompt, 0)
-		for _, ns := range s.Namespaces() {
-			if !NamespaceAllowed(vk, ns) {
-				continue
-			}
-			rawRes, err := s.callUpstream(ctx, ns, "prompts/list", json.RawMessage(`{}`))
-			if err != nil {
-				continue
-			}
-			var lp struct {
-				Prompts []Prompt `json:"prompts"`
-			}
-			if err := json.Unmarshal(rawRes, &lp); err != nil {
-				continue
-			}
-			for _, p := range lp.Prompts {
-				p.Name = PrefixName(ns, p.Name)
-				prompts = append(prompts, p)
-			}
-		}
-		return marshalRPCResult(req.ID, map[string]any{"prompts": prompts}), false
-
-	case "prompts/get":
-		var params struct {
-			Name      string          `json:"name"`
-			Arguments json.RawMessage `json:"arguments,omitempty"`
-		}
-		if err := json.Unmarshal(req.Params, &params); err != nil || params.Name == "" {
-			return marshalRPCError(req.ID, -32602, "invalid params: prompt name is required"), false
-		}
-		ns, localName, ok := ParseNamespacedName(params.Name)
-		if !ok {
-			return marshalRPCError(req.ID, -32602, fmt.Sprintf("prompt name %q must be prefixed with <namespace>.<prompt> or <namespace>__<prompt>", params.Name)), false
-		}
-		if !NamespaceAllowed(vk, ns) {
-			return marshalRPCError(req.ID, -32003, fmt.Sprintf("namespace %q is not allowed for this virtual key", ns)), false
-		}
-		forward := map[string]any{"name": localName}
-		if len(params.Arguments) > 0 {
-			forward["arguments"] = json.RawMessage(params.Arguments)
-		}
-		forwardParams, _ := json.Marshal(forward)
-		res, err := s.callUpstream(ctx, ns, "prompts/get", forwardParams)
-		if err != nil {
-			return marshalRPCError(req.ID, -32000, err.Error()), false
-		}
-		return marshalRawRPCResult(req.ID, res), false
-
-	default:
+	handler, ok := rpcMethods[req.Method]
+	if !ok {
 		return marshalRPCError(req.ID, -32601, "method not found: "+req.Method), false
 	}
+	return handler(s, ctx, req, vk), false
+}
+
+// rpcMethods maps each supported MCP JSON-RPC method to its handler.
+var rpcMethods = map[string]func(*Switchboard, context.Context, JSONRPCRequest, *config.VirtualKey) []byte{
+	"initialize":     (*Switchboard).rpcInitialize,
+	"ping":           (*Switchboard).rpcPing,
+	"tools/list":     (*Switchboard).rpcToolsList,
+	"tools/call":     (*Switchboard).rpcToolsCall,
+	"resources/list": (*Switchboard).rpcResourcesList,
+	"resources/read": (*Switchboard).rpcResourcesRead,
+	"prompts/list":   (*Switchboard).rpcPromptsList,
+	"prompts/get":    (*Switchboard).rpcPromptsGet,
+}
+
+// rpcInitialize handles the MCP initialize method.
+func (s *Switchboard) rpcInitialize(ctx context.Context, req JSONRPCRequest, vk *config.VirtualKey) []byte {
+	return marshalRPCResult(req.ID, map[string]any{
+		"protocolVersion": mcpProtocolVersion,
+		"capabilities": map[string]any{
+			"tools":     map[string]any{"listChanged": false},
+			"resources": map[string]any{"listChanged": false},
+			"prompts":   map[string]any{"listChanged": false},
+		},
+		"serverInfo": map[string]any{
+			"name":    "waygate",
+			"version": "0.1.0",
+		},
+	})
+}
+
+// rpcPing handles the MCP ping method.
+func (s *Switchboard) rpcPing(ctx context.Context, req JSONRPCRequest, vk *config.VirtualKey) []byte {
+	return marshalRPCResult(req.ID, map[string]any{})
+}
+
+// rpcToolsList handles the MCP tools/list method.
+func (s *Switchboard) rpcToolsList(ctx context.Context, req JSONRPCRequest, vk *config.VirtualKey) []byte {
+	tools := make([]Tool, 0)
+	for _, ns := range s.Namespaces() {
+		if !NamespaceAllowed(vk, ns) {
+			continue
+		}
+		nsTools, err := s.fetchToolsForNamespace(ctx, ns, false)
+		if err != nil {
+			continue
+		}
+		for _, t := range nsTools {
+			t.Name = PrefixName(ns, t.Name)
+			tools = append(tools, t)
+		}
+	}
+	return marshalRPCResult(req.ID, map[string]any{"tools": tools})
+}
+
+// rpcToolsCall handles the MCP tools/call method.
+func (s *Switchboard) rpcToolsCall(ctx context.Context, req JSONRPCRequest, vk *config.VirtualKey) []byte {
+	var params struct {
+		Name      string          `json:"name"`
+		Arguments json.RawMessage `json:"arguments,omitempty"`
+	}
+	if err := json.Unmarshal(req.Params, &params); err != nil || params.Name == "" {
+		return marshalRPCError(req.ID, -32602, "invalid params: tool name is required")
+	}
+	ns, localName, ok := ParseNamespacedName(params.Name)
+	if !ok {
+		return marshalRPCError(req.ID, -32602, fmt.Sprintf("tool name %q must be prefixed with <namespace>.<tool> or <namespace>__<tool>", params.Name))
+	}
+	if !NamespaceAllowed(vk, ns) {
+		return marshalRPCError(req.ID, -32003, fmt.Sprintf("namespace %q is not allowed for this virtual key", ns))
+	}
+	if _, exists := s.getEntry(ns); !exists {
+		return marshalRPCError(req.ID, -32602, fmt.Sprintf("unknown mcp namespace %q", ns))
+	}
+	// Resolve sanitized tool names back to the exact upstream name if cached.
+	if nsTools, err := s.fetchToolsForNamespace(ctx, ns, false); err == nil {
+		for _, t := range nsTools {
+			if t.Name == localName || PrefixName(ns, t.Name) == params.Name {
+				localName = t.Name
+				break
+			}
+		}
+	}
+	forwardParams, _ := json.Marshal(map[string]any{
+		"name":      localName,
+		"arguments": json.RawMessage(defaultJSONObject(params.Arguments)),
+	})
+	res, err := s.callUpstream(ctx, ns, "tools/call", forwardParams)
+	if err != nil {
+		return marshalRPCError(req.ID, -32000, err.Error())
+	}
+	return marshalRawRPCResult(req.ID, res)
+}
+
+// rpcResourcesList handles the MCP resources/list method.
+func (s *Switchboard) rpcResourcesList(ctx context.Context, req JSONRPCRequest, vk *config.VirtualKey) []byte {
+	resources := make([]Resource, 0)
+	for _, ns := range s.Namespaces() {
+		if !NamespaceAllowed(vk, ns) {
+			continue
+		}
+		rawRes, err := s.callUpstream(ctx, ns, "resources/list", json.RawMessage(`{}`))
+		if err != nil {
+			continue
+		}
+		var lr struct {
+			Resources []Resource `json:"resources"`
+		}
+		if err := json.Unmarshal(rawRes, &lr); err != nil {
+			continue
+		}
+		for _, r := range lr.Resources {
+			r.Name = PrefixName(ns, r.Name)
+			r.URI = PrefixResourceURI(ns, r.URI)
+			resources = append(resources, r)
+		}
+	}
+	return marshalRPCResult(req.ID, map[string]any{"resources": resources})
+}
+
+// rpcResourcesRead handles the MCP resources/read method.
+func (s *Switchboard) rpcResourcesRead(ctx context.Context, req JSONRPCRequest, vk *config.VirtualKey) []byte {
+	var params struct {
+		URI string `json:"uri"`
+	}
+	if err := json.Unmarshal(req.Params, &params); err != nil || params.URI == "" {
+		return marshalRPCError(req.ID, -32602, "invalid params: uri is required")
+	}
+	ns, origURI, ok := ParseResourceURI(params.URI)
+	if !ok {
+		return marshalRPCError(req.ID, -32602, fmt.Sprintf("resource uri %q must use waygate://<namespace>/<uri>", params.URI))
+	}
+	if !NamespaceAllowed(vk, ns) {
+		return marshalRPCError(req.ID, -32003, fmt.Sprintf("namespace %q is not allowed for this virtual key", ns))
+	}
+	forwardParams, _ := json.Marshal(map[string]any{"uri": origURI})
+	res, err := s.callUpstream(ctx, ns, "resources/read", forwardParams)
+	if err != nil {
+		return marshalRPCError(req.ID, -32000, err.Error())
+	}
+	return marshalRawRPCResult(req.ID, res)
+}
+
+// rpcPromptsList handles the MCP prompts/list method.
+func (s *Switchboard) rpcPromptsList(ctx context.Context, req JSONRPCRequest, vk *config.VirtualKey) []byte {
+	prompts := make([]Prompt, 0)
+	for _, ns := range s.Namespaces() {
+		if !NamespaceAllowed(vk, ns) {
+			continue
+		}
+		rawRes, err := s.callUpstream(ctx, ns, "prompts/list", json.RawMessage(`{}`))
+		if err != nil {
+			continue
+		}
+		var lp struct {
+			Prompts []Prompt `json:"prompts"`
+		}
+		if err := json.Unmarshal(rawRes, &lp); err != nil {
+			continue
+		}
+		for _, p := range lp.Prompts {
+			p.Name = PrefixName(ns, p.Name)
+			prompts = append(prompts, p)
+		}
+	}
+	return marshalRPCResult(req.ID, map[string]any{"prompts": prompts})
+}
+
+// rpcPromptsGet handles the MCP prompts/get method.
+func (s *Switchboard) rpcPromptsGet(ctx context.Context, req JSONRPCRequest, vk *config.VirtualKey) []byte {
+	var params struct {
+		Name      string          `json:"name"`
+		Arguments json.RawMessage `json:"arguments,omitempty"`
+	}
+	if err := json.Unmarshal(req.Params, &params); err != nil || params.Name == "" {
+		return marshalRPCError(req.ID, -32602, "invalid params: prompt name is required")
+	}
+	ns, localName, ok := ParseNamespacedName(params.Name)
+	if !ok {
+		return marshalRPCError(req.ID, -32602, fmt.Sprintf("prompt name %q must be prefixed with <namespace>.<prompt> or <namespace>__<prompt>", params.Name))
+	}
+	if !NamespaceAllowed(vk, ns) {
+		return marshalRPCError(req.ID, -32003, fmt.Sprintf("namespace %q is not allowed for this virtual key", ns))
+	}
+	forward := map[string]any{"name": localName}
+	if len(params.Arguments) > 0 {
+		forward["arguments"] = json.RawMessage(params.Arguments)
+	}
+	forwardParams, _ := json.Marshal(forward)
+	res, err := s.callUpstream(ctx, ns, "prompts/get", forwardParams)
+	if err != nil {
+		return marshalRPCError(req.ID, -32000, err.Error())
+	}
+	return marshalRawRPCResult(req.ID, res)
 }
 
 func defaultJSONObject(raw json.RawMessage) json.RawMessage {
