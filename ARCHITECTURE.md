@@ -9,7 +9,7 @@ the section.
 
 ## Architecture registry
 
-**Waygate**: TODO: 3-5 lines on what the system does and for whom.
+**Waygate**: Single-binary Go gateway that gives AI coding harnesses (Claude Code, Codex, OpenCode, Antigravity, Hermes) and headless workers one URL for MCP tools and one URL for LLM calls. It aggregates upstream HTTP and stdio MCP servers behind /mcp under namespaced tools, routes abstract model roles to local or hosted providers through Bifrost, tracks upstream health with alert webhooks, and is managed live through a web UI, admin API and CLI.
 
 ### Concepts
 
