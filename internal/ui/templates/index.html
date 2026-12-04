@@ -129,7 +129,8 @@
       outline: none;
       border-color: var(--accent);
     }
-    .actions { display: flex; gap: 6px; flex-wrap: nowrap; }
+    td.actions { width: 1%; white-space: nowrap; }
+    .actions-row { display: flex; gap: 6px; flex-wrap: nowrap; }
     .toast {
       position: fixed;
       bottom: 20px;
@@ -264,9 +265,11 @@
             <td>{{ if .LastError }}<span class="badge badge-firing">error</span> <code>{{ .LastError }}</code>{{ else }}<span class="badge badge-healthy">ok</span>{{ end }}</td>
             {{ if $.IsAdmin }}
             <td class="actions">
-              <button class="secondary sm" onclick="testSavedMCP('{{ .Namespace }}')">Test</button>
-              <button class="secondary sm" onclick="openMCPModal('{{ .Namespace }}','{{ .Transport }}','{{ .Endpoint }}','{{ .Description }}',{{ .HasAuthHeader }},{{ .TimeoutSeconds }})">Edit</button>
-              <button class="danger sm" onclick="deleteMCP('{{ .Namespace }}')">Delete</button>
+              <div class="actions-row">
+                <button class="secondary sm" onclick="testSavedMCP('{{ .Namespace }}')">Test</button>
+                <button class="secondary sm" onclick="openMCPModal('{{ .Namespace }}','{{ .Transport }}','{{ .Endpoint }}','{{ .Description }}',{{ .HasAuthHeader }},{{ .TimeoutSeconds }})">Edit</button>
+                <button class="danger sm" onclick="deleteMCP('{{ .Namespace }}')">Delete</button>
+              </div>
             </td>
             {{ end }}
           </tr>
@@ -307,8 +310,10 @@
             <td>{{ .Description }}</td>
             {{ if $.IsAdmin }}
             <td class="actions">
-              <button class="secondary sm" onclick="openRoleModal('{{ .Name }}','{{ .Provider }}','{{ .Model }}',{{ .AllowFallback }},{{ .TimeoutSeconds }},'{{ .Description }}','{{ .ParamsJSON }}')">Edit</button>
-              <button class="danger sm" onclick="deleteRole('{{ .Name }}')">Delete</button>
+              <div class="actions-row">
+                <button class="secondary sm" onclick="openRoleModal('{{ .Name }}','{{ .Provider }}','{{ .Model }}',{{ .AllowFallback }},{{ .TimeoutSeconds }},'{{ .Description }}','{{ .ParamsJSON }}')">Edit</button>
+                <button class="danger sm" onclick="deleteRole('{{ .Name }}')">Delete</button>
+              </div>
             </td>
             {{ end }}
           </tr>
@@ -349,8 +354,10 @@
             <td>{{ .TimeoutSeconds }}s</td>
             {{ if $.IsAdmin }}
             <td class="actions">
-              <button class="secondary sm" onclick="openProviderModal('{{ .Name }}','{{ .Type }}','{{ .BaseURL }}',{{ .Keyless }},{{ .HasAPIKey }},'{{ .PriorityHeader }}',{{ .TimeoutSeconds }})">Edit</button>
-              <button class="danger sm" onclick="deleteProvider('{{ .Name }}')">Delete</button>
+              <div class="actions-row">
+                <button class="secondary sm" onclick="openProviderModal('{{ .Name }}','{{ .Type }}','{{ .BaseURL }}',{{ .Keyless }},{{ .HasAPIKey }},'{{ .PriorityHeader }}',{{ .TimeoutSeconds }})">Edit</button>
+                <button class="danger sm" onclick="deleteProvider('{{ .Name }}')">Delete</button>
+              </div>
             </td>
             {{ end }}
           </tr>
