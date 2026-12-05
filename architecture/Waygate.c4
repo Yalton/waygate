@@ -46,7 +46,7 @@ model {
     ui = component 'Ui' {
       summary 'Server-rendered control panel at /ui (one embedded HTML template with inline JS) showing roles, providers, MCP namespaces and health, with admin forms that call the admin API.'
       description 'Server-rendered control panel at /ui (one embedded HTML template with inline JS) showing roles, providers, MCP namespaces and health, with admin forms that call the admin API.'
-      technology '2 files, 7 symbols'
+      technology '4 files, 8 symbols'
     }
   }
 
