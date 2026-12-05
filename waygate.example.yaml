@@ -15,6 +15,13 @@ auth:
     - name: default-client
       key: "${WAYGATE_CLIENT_KEY:-wg-dev-key}"
       allowed_roles: ["*"]
+    # A key scoped to some roles and MCP namespaces, e.g. for background
+    # workers that must not reach write tools. allowed_namespaces lists
+    # namespaces explicitly; "*" would include any added later.
+    # - name: background-workers
+    #   key: "${WAYGATE_WORKER_KEY}"
+    #   allowed_roles: ["local-fast", "embed"]
+    #   allowed_namespaces: ["docs", "search"]
 
 providers:
   # Local OpenAI-compatible inference server (e.g. llama.cpp, vLLM, GPU scheduler)
