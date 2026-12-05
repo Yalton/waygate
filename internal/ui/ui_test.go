@@ -140,3 +140,36 @@ func TestDisabledMCPShowsDisabledBadge(t *testing.T) {
 		t.Fatalf("expected a disabled badge and no ok badge for a disabled server, row: %s", row)
 	}
 }
+
+func TestStaticAssetsServeEmbeddedFiles(t *testing.T) {
+	cases := []struct {
+		name, contentType string
+	}{
+		{"favicon.ico", "image/x-icon"},
+		{"logo.png", "image/png"},
+	}
+	for _, tc := range cases {
+		rec := httptest.NewRecorder()
+		StaticHandler(tc.name).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/"+tc.name, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: status %d", tc.name, rec.Code)
+		}
+		if got := rec.Header().Get("Content-Type"); got != tc.contentType {
+			t.Fatalf("%s: Content-Type %q, want %q", tc.name, got, tc.contentType)
+		}
+		if rec.Body.Len() == 0 {
+			t.Fatalf("%s: empty body", tc.name)
+		}
+	}
+}
+
+func TestPageLinksFaviconAndLogo(t *testing.T) {
+	rec := httptest.NewRecorder()
+	Handler(DataProvider{}).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ui", nil))
+	body := rec.Body.String()
+	for _, want := range []string{`rel="icon" href="/favicon.ico"`, `src="/ui/logo.png"`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("page missing %q", want)
+		}
+	}
+}

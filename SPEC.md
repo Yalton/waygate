@@ -43,6 +43,8 @@ Every route the server registers, written exactly as it appears in `internal/ser
 | `GET /ui` | none to view, admin to edit | Control panel (read-only until signed in) |
 | `POST /ui/login` | admin token in the JSON body | Sets an HttpOnly admin session cookie |
 | `POST /ui/logout` | none | Clears the admin session cookie |
+| `GET /favicon.ico` | none | Embedded favicon |
+| `GET /ui/logo.png` | none | Embedded logo shown in the control panel header |
 
 ### Model routing (`/v1`)
 

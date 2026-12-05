@@ -21,6 +21,29 @@ var templateFS embed.FS
 
 var indexTmpl = template.Must(template.ParseFS(templateFS, "templates/index.html"))
 
+//go:embed static/favicon.ico static/logo.png
+var staticFS embed.FS
+
+var staticTypes = map[string]string{
+	"favicon.ico": "image/x-icon",
+	"logo.png":    "image/png",
+}
+
+// StaticHandler serves one embedded image (favicon.ico or logo.png).
+// It panics for any other name, so a typo fails at startup, not per request.
+func StaticHandler(name string) http.Handler {
+	data, err := staticFS.ReadFile("static/" + name)
+	ctype, ok := staticTypes[name]
+	if err != nil || !ok {
+		panic(fmt.Sprintf("ui: no embedded static file %q", name))
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", ctype)
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+		_, _ = w.Write(data)
+	})
+}
+
 // RoleRow is a display row for a configured model role.
 type RoleRow struct {
 	Name            string

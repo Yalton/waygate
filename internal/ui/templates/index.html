@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Waygate Control Panel</title>
+  <link rel="icon" href="/favicon.ico" sizes="any">
   <style>
     :root {
       --bg: #0f172a;
@@ -39,6 +40,8 @@
       margin-bottom: 24px;
     }
     h1 { margin: 0; font-size: 1.55rem; letter-spacing: 0.02em; }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand img { width: 44px; height: 44px; flex: none; }
     .subtitle { color: var(--muted); font-size: 0.88rem; }
     .auth-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .cards {
@@ -199,9 +202,12 @@
 <body>
   <div class="container">
     <header>
-      <div>
-        <h1>Waygate</h1>
-        <div class="subtitle">Live Model Router &amp; Unified MCP Switchboard &middot; {{ .GeneratedAt }}</div>
+      <div class="brand">
+        <img src="/ui/logo.png" alt="" width="44" height="44">
+        <div>
+          <h1>Waygate</h1>
+          <div class="subtitle">Live Model Router &amp; Unified MCP Switchboard &middot; {{ .GeneratedAt }}</div>
+        </div>
       </div>
       <div class="auth-bar">
         {{ if .IsAdmin }}

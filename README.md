@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/images/logo.png" alt="Waygate logo" width="128"></p>
+
 # Waygate
 
 **Waygate** is a single-binary **MCP switchboard and role-based model gateway** written in Go. It builds on [Bifrost (`maximhq/bifrost`)](https://github.com/maximhq/bifrost) (Apache-2.0).
