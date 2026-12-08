@@ -119,3 +119,92 @@ func TestExampleConfigLoads(t *testing.T) {
 		t.Fatalf("unexpected example config counts: providers=%d roles=%d", len(cfg.Providers), len(cfg.Roles))
 	}
 }
+
+func TestRoleParamOverridesAndMapParseAndClone(t *testing.T) {
+	raw := `
+providers:
+  local:
+    type: openai
+roles:
+  deep:
+    provider: local
+    model: qwen
+    params:
+      temperature: 0.6
+    param_map:
+      reasoning_effort:
+        medium: high
+    param_overrides:
+      chat_template_kwargs:
+        enable_thinking: true
+`
+	cfg, err := Parse([]byte(raw), nil)
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	role := cfg.Roles["deep"]
+	if role.ParamMap["reasoning_effort"]["medium"] != "high" {
+		t.Fatalf("unexpected param_map: %#v", role.ParamMap)
+	}
+	ctk, ok := role.ParamOverrides["chat_template_kwargs"].(map[string]any)
+	if !ok || ctk["enable_thinking"] != true {
+		t.Fatalf("unexpected param_overrides: %#v", role.ParamOverrides)
+	}
+
+	cloned := cfg.Clone()
+	cloned.Roles["deep"].ParamMap["reasoning_effort"]["medium"] = "low"
+	cloned.Roles["deep"].ParamOverrides["chat_template_kwargs"].(map[string]any)["enable_thinking"] = false
+
+	if cfg.Roles["deep"].ParamMap["reasoning_effort"]["medium"] != "high" {
+		t.Fatalf("Clone aliased ParamMap")
+	}
+	if cfg.Roles["deep"].ParamOverrides["chat_template_kwargs"].(map[string]any)["enable_thinking"] != true {
+		t.Fatalf("Clone aliased ParamOverrides")
+	}
+}
+
+func TestRoleLimitsParseAndValidate(t *testing.T) {
+	raw := `
+providers:
+  local:
+    type: openai
+roles:
+  deep:
+    provider: local
+    model: qwen
+    context_length: 262144
+    max_output_tokens: 32768
+  plain:
+    provider: local
+    model: small
+`
+	cfg, err := Parse([]byte(raw), nil)
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	if cfg.Roles["deep"].ContextLength != 262144 || cfg.Roles["deep"].MaxOutputTokens != 32768 {
+		t.Fatalf("unexpected limits on deep: %+v", cfg.Roles["deep"])
+	}
+	if cfg.Roles["plain"].ContextLength != 0 || cfg.Roles["plain"].MaxOutputTokens != 0 {
+		t.Fatalf("expected absent limits to be zero on plain: %+v", cfg.Roles["plain"])
+	}
+
+	neg := `
+providers:
+  local:
+    type: openai
+roles:
+  bad:
+    provider: local
+    model: qwen
+    context_length: -1
+    max_output_tokens: -5
+`
+	_, err = Parse([]byte(neg), nil)
+	if err == nil {
+		t.Fatal("expected validation error for negative limits, got nil")
+	}
+	if !strings.Contains(err.Error(), "context_length") || !strings.Contains(err.Error(), "max_output_tokens") {
+		t.Fatalf("unexpected validation error: %v", err)
+	}
+}

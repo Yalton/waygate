@@ -20,7 +20,7 @@ Provide a single network switchboard for agentic engineering and automation ecos
 1. **Bootstrap Go module & Bifrost embedded/sidecar runner (`waygate serve`):**
    - Single config file (`waygate.yaml` + env var interpolation, `.env.example` included, zero hardcoded hosts/models).
    - Exposes `/healthz`, `/readyz`, and Bifrost-backed `/v1/chat/completions`, `/v1/messages`, `/v1/embeddings`, and `/v1/models` mapped to configured role aliases (`fast`/`local-fast`, `background`, `deep`/`local-deep`, `judge`, `frontier`, `embed`).
-   - **Drop-in `ancilla/inference-router` parity (added post-audit):** Supports per-role `allow_fallback: false` (fail-fast when required by operator policy), per-role default JSON body parameter injection (`params`, e.g. `chat_template_kwargs`, `reasoning_effort`), and priority-header upstream token selection (e.g. mapping `X-Ancilla-Priority` or configurable priority headers to foreground/background GPU scheduler tokens) so `Waygate` replaces `ancilla/inference-router` 1-for-1 without running two routers.
+   - **Drop-in `ancilla/inference-router` parity (added post-audit):** Supports per-role `allow_fallback: false` (fail-fast when required by operator policy), per-role JSON body parameter rules (`params` for defaults where caller keys win, `param_map` for translating specific string values such as `reasoning_effort: {medium: high}`, and `param_overrides` for forcing values over caller keys — applied in order `params` → caller → `param_map` → `param_overrides`, with nested objects deep-merged), and priority-header upstream token selection (e.g. mapping `X-Ancilla-Priority` or configurable priority headers to foreground/background GPU scheduler tokens) so `Waygate` replaces `ancilla/inference-router` 1-for-1 without running two routers.
 2. **Streamable HTTP MCP Switchboard (`/mcp`):**
    - Aggregates upstream Streamable HTTP MCP servers (and optional local stdio servers) with persistent HTTP keep-alive pools, `<namespace>__<tool>` / `<namespace>.<tool>` routing, `tools/list` caching, and per-virtual-key namespace permissions.
 3. **Failure Detection & Webhook Emitter:**
@@ -50,7 +50,7 @@ Every route the server registers, written exactly as it appears in `internal/ser
 
 | Route | Auth | Purpose |
 | --- | --- | --- |
-| `GET /v1/models` | client key | Roles the key may use, as OpenAI-style models |
+| `GET /v1/models` | client key | Roles the key may use, as OpenAI-style models (includes optional `context_length` and `max_output_tokens` when set on a role) |
 | `POST /v1/chat/completions` | client key | OpenAI chat completions; `model` names a role |
 | `POST /v1/messages` | client key | Anthropic messages; `model` names a role |
 | `POST /v1/embeddings` | client key | OpenAI embeddings; `model` names a role |

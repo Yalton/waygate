@@ -31,7 +31,7 @@ model {
     router = component 'Router' {
       summary 'Role-based model routing on Bifrost: maps role names to provider/model targets with fallbacks, per-role default params and priority-header key selection, …'
       description 'Role-based model routing on Bifrost: maps role names to provider/model targets with fallbacks, per-role default params and priority-header key selection, and reloads live when providers or roles change.'
-      technology '1 files, 19 symbols'
+      technology '1 files, 20 symbols'
     }
     server = component 'Server' {
       summary 'HTTP surface: /v1 model endpoints, /mcp, the catalog, health and readiness, the admin CRUD API and UI login.'

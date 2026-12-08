@@ -173,15 +173,20 @@ type FallbackTarget struct {
 }
 
 // RoleConfig maps a logical role alias (e.g. "local-fast", "frontier") to a
-// primary provider/model, optional fallbacks, and default request parameters.
+// primary provider/model, optional fallbacks, and request parameter rules
+// (defaults, value translations, and forced overrides).
 type RoleConfig struct {
-	Provider       string           `yaml:"provider" json:"provider"`
-	Model          string           `yaml:"model" json:"model"`
-	Description    string           `yaml:"description,omitempty" json:"description,omitempty"`
-	AllowFallback  *bool            `yaml:"allow_fallback,omitempty" json:"allow_fallback,omitempty"`
-	Fallbacks      []FallbackTarget `yaml:"fallbacks,omitempty" json:"fallbacks,omitempty"`
-	Params         map[string]any   `yaml:"params,omitempty" json:"params,omitempty"`
-	TimeoutSeconds int              `yaml:"timeout_seconds,omitempty" json:"timeout_seconds,omitempty"`
+	Provider        string                    `yaml:"provider" json:"provider"`
+	Model           string                    `yaml:"model" json:"model"`
+	Description     string                    `yaml:"description,omitempty" json:"description,omitempty"`
+	AllowFallback   *bool                     `yaml:"allow_fallback,omitempty" json:"allow_fallback,omitempty"`
+	Fallbacks       []FallbackTarget          `yaml:"fallbacks,omitempty" json:"fallbacks,omitempty"`
+	Params          map[string]any            `yaml:"params,omitempty" json:"params,omitempty"`
+	ParamOverrides  map[string]any            `yaml:"param_overrides,omitempty" json:"param_overrides,omitempty"`
+	ParamMap        map[string]map[string]any `yaml:"param_map,omitempty" json:"param_map,omitempty"`
+	ContextLength   int                       `yaml:"context_length,omitempty" json:"context_length,omitempty"`
+	MaxOutputTokens int                       `yaml:"max_output_tokens,omitempty" json:"max_output_tokens,omitempty"`
+	TimeoutSeconds  int                       `yaml:"timeout_seconds,omitempty" json:"timeout_seconds,omitempty"`
 }
 
 // AllowFallbackEnabled reports whether fallback routing is allowed for this role.
@@ -352,6 +357,12 @@ func (c *Config) Validate() error {
 		if strings.TrimSpace(role.Model) == "" {
 			errs = append(errs, fmt.Errorf("roles.%s: model is required", roleName))
 		}
+		if role.ContextLength < 0 {
+			errs = append(errs, fmt.Errorf("roles.%s: context_length must be non-negative", roleName))
+		}
+		if role.MaxOutputTokens < 0 {
+			errs = append(errs, fmt.Errorf("roles.%s: max_output_tokens must be non-negative", roleName))
+		}
 		for i, fb := range role.Fallbacks {
 			if _, ok := c.Providers[fb.Provider]; !ok {
 				errs = append(errs, fmt.Errorf("roles.%s.fallbacks[%d]: unknown provider %q", roleName, i, fb.Provider))
@@ -458,6 +469,17 @@ func cloneRole(r RoleConfig) RoleConfig {
 	}
 	if r.Params != nil {
 		cp.Params = cloneAnyMap(r.Params)
+	}
+	if r.ParamOverrides != nil {
+		cp.ParamOverrides = cloneAnyMap(r.ParamOverrides)
+	}
+	if r.ParamMap != nil {
+		cp.ParamMap = make(map[string]map[string]any, len(r.ParamMap))
+		for k, v := range r.ParamMap {
+			if v != nil {
+				cp.ParamMap[k] = cloneAnyMap(v)
+			}
+		}
 	}
 	return cp
 }

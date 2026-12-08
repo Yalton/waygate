@@ -271,3 +271,81 @@ func TestHTTPServerMCPEndpointAndCatalog(t *testing.T) {
 		t.Fatalf("unexpected /ui response: status=%d", resp.StatusCode)
 	}
 }
+
+func TestModelsEndpointPublishesRoleLimits(t *testing.T) {
+	cfg := &config.Config{
+		Auth: config.AuthConfig{
+			VirtualKeys: []config.VirtualKey{
+				{Name: "client", Key: "wg-key"},
+			},
+		},
+		Providers: map[string]config.ProviderConfig{
+			"local": {Type: "openai", BaseURL: "http://127.0.0.1:1", Keyless: true, TimeoutSeconds: 5},
+		},
+		Roles: map[string]config.RoleConfig{
+			"deep": {
+				Provider:        "local",
+				Model:           "qwen4",
+				Description:     "Deep role",
+				ContextLength:   262144,
+				MaxOutputTokens: 32768,
+			},
+			"plain": {
+				Provider: "local",
+				Model:    "small",
+			},
+		},
+	}
+
+	r, err := router.New(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("router.New: %v", err)
+	}
+	defer r.Shutdown()
+
+	srv := httptest.NewServer(New(r).Handler())
+	defer srv.Close()
+
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/v1/models", nil)
+	req.Header.Set("Authorization", "Bearer wg-key")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET /v1/models: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200, got %d", resp.StatusCode)
+	}
+
+	var raw struct {
+		Data []map[string]any `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
+		t.Fatalf("decode /v1/models: %v", err)
+	}
+	if len(raw.Data) != 2 {
+		t.Fatalf("expected 2 models, got %d: %+v", len(raw.Data), raw.Data)
+	}
+
+	byID := make(map[string]map[string]any, len(raw.Data))
+	for _, entry := range raw.Data {
+		id, _ := entry["id"].(string)
+		byID[id] = entry
+	}
+
+	deep := byID["deep"]
+	if deep["context_length"] != float64(262144) {
+		t.Fatalf("expected deep context_length=262144, got %#v", deep["context_length"])
+	}
+	if deep["max_output_tokens"] != float64(32768) {
+		t.Fatalf("expected deep max_output_tokens=32768, got %#v", deep["max_output_tokens"])
+	}
+
+	plain := byID["plain"]
+	if _, exists := plain["context_length"]; exists {
+		t.Fatalf("expected context_length omitted on plain, got %#v", plain["context_length"])
+	}
+	if _, exists := plain["max_output_tokens"]; exists {
+		t.Fatalf("expected max_output_tokens omitted on plain, got %#v", plain["max_output_tokens"])
+	}
+}
