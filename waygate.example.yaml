@@ -66,12 +66,24 @@ roles:
     provider: local-llm
     model: "${LOCAL_DEEP_MODEL:-qwen3-32b}"
     description: "Deep local reasoning model with optional cloud fallback"
+    # Optional token limits published on GET /v1/models (omitted when unset):
+    context_length: 262144
+    max_output_tokens: 32768
     allow_fallback: true
     fallbacks:
       - provider: anthropic
         model: "${FRONTIER_MODEL:-claude-sonnet-4-20250514}"
+    # Role request-body parameter rules (applied in order: params -> caller -> param_map -> param_overrides):
+    # - params: defaults only; caller-supplied keys win (nested objects deep-merged).
+    # - param_map: translate specific string values (e.g. map unsupported reasoning_effort values).
+    # - param_overrides: always replace (or inject) the key, overriding caller values (nested objects deep-merged).
     params:
-      reasoning_effort: "medium"
+      reasoning_effort: "high"
+    # param_map:
+    #   reasoning_effort:
+    #     medium: "high"
+    # param_overrides:
+    #   temperature: 0.2
 
   frontier:
     provider: anthropic

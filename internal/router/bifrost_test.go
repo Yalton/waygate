@@ -404,3 +404,173 @@ func TestRouterBaseURLNormalizationAndStreamHealthObserver(t *testing.T) {
 		t.Fatalf("unexpected obs[2] (expected error): %+v", observed[2])
 	}
 }
+
+func TestRouterParamMapAndOverrides(t *testing.T) {
+	var mu sync.Mutex
+	var capturedBody map[string]any
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/chat/completions" {
+			http.Error(w, "unexpected path: "+r.URL.Path, http.StatusNotFound)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		var decoded map[string]any
+		_ = json.Unmarshal(body, &decoded)
+		mu.Lock()
+		capturedBody = decoded
+		mu.Unlock()
+
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":      "chatcmpl-params",
+			"object":  "chat.completion",
+			"created": 1700000000,
+			"model":   "upstream-deep",
+			"choices": []map[string]any{
+				{
+					"index":         0,
+					"message":       map[string]any{"role": "assistant", "content": "ok"},
+					"finish_reason": "stop",
+				},
+			},
+		})
+	}))
+	defer upstream.Close()
+
+	cfg := &config.Config{
+		Providers: map[string]config.ProviderConfig{
+			"local": {Type: "openai", BaseURL: upstream.URL, Keyless: true, TimeoutSeconds: 10},
+		},
+		Roles: map[string]config.RoleConfig{
+			"mapped": {
+				Provider: "local",
+				Model:    "upstream-deep",
+				ParamMap: map[string]map[string]any{
+					"reasoning_effort": {"medium": "high"},
+				},
+			},
+			"overridden": {
+				Provider: "local",
+				Model:    "upstream-deep",
+				ParamOverrides: map[string]any{
+					"reasoning_effort": "high",
+					"temperature":      0.1,
+					"chat_template_kwargs": map[string]any{
+						"enable_thinking": false,
+					},
+				},
+			},
+			"plain": {
+				Provider: "local",
+				Model:    "upstream-deep",
+			},
+			"combined": {
+				Provider: "local",
+				Model:    "upstream-deep",
+				Params: map[string]any{
+					"reasoning_effort": "medium",
+					"temperature":      0.5,
+				},
+				ParamMap: map[string]map[string]any{
+					"reasoning_effort": {"medium": "high"},
+				},
+				ParamOverrides: map[string]any{
+					"temperature": 0.2,
+				},
+			},
+		},
+	}
+
+	r, err := New(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("router.New: %v", err)
+	}
+	defer r.Shutdown()
+
+	call := func(body string) map[string]any {
+		t.Helper()
+		_, bErr, err := r.ChatCompletion(context.Background(), []byte(body), nil)
+		if err != nil || bErr != nil {
+			t.Fatalf("ChatCompletion failed: err=%v bErr=%v", err, bErr)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		return capturedBody
+	}
+
+	// 1. Caller medium + map {medium: high} forwards high.
+	got := call(`{"model":"mapped","messages":[{"role":"user","content":"hi"}],"reasoning_effort":"medium"}`)
+	if got["reasoning_effort"] != "high" {
+		t.Fatalf("expected mapped reasoning_effort=high, got %#v", got["reasoning_effort"])
+	}
+
+	// 2. Caller low + map {medium: high} leaves unmapped value untouched.
+	got = call(`{"model":"mapped","messages":[{"role":"user","content":"hi"}],"reasoning_effort":"low"}`)
+	if got["reasoning_effort"] != "low" {
+		t.Fatalf("expected unmapped reasoning_effort=low, got %#v", got["reasoning_effort"])
+	}
+
+	// 3. Caller omits reasoning_effort + map only -> key is not injected.
+	got = call(`{"model":"mapped","messages":[{"role":"user","content":"hi"}]}`)
+	if _, exists := got["reasoning_effort"]; exists {
+		t.Fatalf("expected reasoning_effort to be absent when caller omitted it, got %#v", got["reasoning_effort"])
+	}
+
+	// 4. Caller value + override forwards the override (scalar and nested map).
+	got = call(`{
+		"model":"overridden",
+		"messages":[{"role":"user","content":"hi"}],
+		"reasoning_effort":"low",
+		"temperature":0.9,
+		"chat_template_kwargs":{"enable_thinking":true,"keep":"yes"}
+	}`)
+	if got["reasoning_effort"] != "high" {
+		t.Fatalf("expected overridden reasoning_effort=high, got %#v", got["reasoning_effort"])
+	}
+	if got["temperature"] != 0.1 {
+		t.Fatalf("expected overridden temperature=0.1, got %#v", got["temperature"])
+	}
+	ctk, ok := got["chat_template_kwargs"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected chat_template_kwargs map, got %#v", got["chat_template_kwargs"])
+	}
+	if ctk["enable_thinking"] != false || ctk["keep"] != "yes" {
+		t.Fatalf("expected overridden enable_thinking=false and preserved keep=yes, got %#v", ctk)
+	}
+
+	// 5. Caller omits key + override injects the override.
+	got = call(`{"model":"overridden","messages":[{"role":"user","content":"hi"}]}`)
+	if got["reasoning_effort"] != "high" {
+		t.Fatalf("expected injected override reasoning_effort=high, got %#v", got["reasoning_effort"])
+	}
+
+	// 6. Combined precedence: default medium -> mapped to high; caller temperature -> overridden to 0.2.
+	got = call(`{"model":"combined","messages":[{"role":"user","content":"hi"}],"temperature":0.9}`)
+	if got["reasoning_effort"] != "high" {
+		t.Fatalf("expected default medium mapped to high, got %#v", got["reasoning_effort"])
+	}
+	if got["temperature"] != 0.2 {
+		t.Fatalf("expected overridden temperature=0.2, got %#v", got["temperature"])
+	}
+
+	// 7. Role with no new fields leaves body unchanged (no injected params).
+	got = call(`{"model":"plain","messages":[{"role":"user","content":"hi"}],"temperature":0.7}`)
+	if got["temperature"] != 0.7 {
+		t.Fatalf("expected caller temperature=0.7 unchanged, got %#v", got["temperature"])
+	}
+	if _, exists := got["reasoning_effort"]; exists {
+		t.Fatalf("expected reasoning_effort absent on plain role, got %#v", got["reasoning_effort"])
+	}
+}
+
+func TestApplyRoleParamsUnchangedWhenAbsent(t *testing.T) {
+	raw := []byte(`{"model":"plain","messages":[{"role":"user","content":"hi"}],"temperature":0.7}`)
+	got, err := ApplyRoleParams(raw, config.RoleConfig{Provider: "local", Model: "m"})
+	if err != nil {
+		t.Fatalf("ApplyRoleParams error: %v", err)
+	}
+	if string(got) != string(raw) {
+		t.Fatalf("expected raw body unchanged when no role params configured, got %s", got)
+	}
+}

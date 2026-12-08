@@ -186,11 +186,13 @@ func (r *Router) Config() *config.Config {
 
 // ModelInfo matches an entry in OpenAI's GET /v1/models response.
 type ModelInfo struct {
-	ID          string `json:"id"`
-	Object      string `json:"object"`
-	Created     int64  `json:"created"`
-	OwnedBy     string `json:"owned_by"`
-	Description string `json:"description,omitempty"`
+	ID              string `json:"id"`
+	Object          string `json:"object"`
+	Created         int64  `json:"created"`
+	OwnedBy         string `json:"owned_by"`
+	Description     string `json:"description,omitempty"`
+	ContextLength   int    `json:"context_length,omitempty"`
+	MaxOutputTokens int    `json:"max_output_tokens,omitempty"`
 }
 
 // ModelList matches OpenAI's GET /v1/models response envelope.
@@ -219,11 +221,13 @@ func (r *Router) ListModels(allowFn func(role string) bool) ModelList {
 	for _, name := range names {
 		role := cfg.Roles[name]
 		data = append(data, ModelInfo{
-			ID:          name,
-			Object:      "model",
-			Created:     created,
-			OwnedBy:     role.Provider,
-			Description: role.Description,
+			ID:              name,
+			Object:          "model",
+			Created:         created,
+			OwnedBy:         role.Provider,
+			Description:     role.Description,
+			ContextLength:   role.ContextLength,
+			MaxOutputTokens: role.MaxOutputTokens,
 		})
 	}
 	return ModelList{
@@ -276,6 +280,45 @@ func MergeRoleParams(rawBody []byte, defaults map[string]any) ([]byte, error) {
 	return json.Marshal(merged)
 }
 
+// ApplyRoleParams merges role default parameters (caller wins), then applies
+// per-key value translations (ParamMap), then applies forced overrides
+// (ParamOverrides). When none of those fields are configured, rawBody is
+// returned unchanged.
+func ApplyRoleParams(rawBody []byte, role config.RoleConfig) ([]byte, error) {
+	merged, err := MergeRoleParams(rawBody, role.Params)
+	if err != nil {
+		return nil, err
+	}
+	if len(role.ParamMap) == 0 && len(role.ParamOverrides) == 0 {
+		return merged, nil
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(merged, &payload); err != nil {
+		return nil, fmt.Errorf("invalid json request body: %w", err)
+	}
+	if payload == nil {
+		payload = make(map[string]any)
+	}
+	for k, translations := range role.ParamMap {
+		if len(translations) == 0 {
+			continue
+		}
+		cur, exists := payload[k]
+		if !exists {
+			continue
+		}
+		if curStr, ok := cur.(string); ok {
+			if replacement, matched := translations[curStr]; matched {
+				payload[k] = cloneValue(replacement)
+			}
+		}
+	}
+	if len(role.ParamOverrides) > 0 {
+		payload = deepMergeDefaults(role.ParamOverrides, payload)
+	}
+	return json.Marshal(payload)
+}
+
 func deepMergeDefaults(dst map[string]any, defaults map[string]any) map[string]any {
 	out := make(map[string]any, len(dst)+len(defaults))
 	for k, v := range defaults {
@@ -290,7 +333,7 @@ func deepMergeDefaults(dst map[string]any, defaults map[string]any) map[string]a
 				continue
 			}
 		}
-		out[k] = v
+		out[k] = cloneValue(v)
 	}
 	return out
 }
@@ -430,7 +473,7 @@ func prepareOpenAIChatRequest(ctx context.Context, cfg *config.Config, rawBody [
 		return nil, "", config.RoleConfig{}, fmt.Errorf("%w: %q", ErrUnknownRole, roleName)
 	}
 
-	merged, err := MergeRoleParams(rawBody, role.Params)
+	merged, err := ApplyRoleParams(rawBody, role)
 	if err != nil {
 		return nil, "", config.RoleConfig{}, err
 	}
@@ -451,15 +494,16 @@ func prepareOpenAIChatRequest(ctx context.Context, cfg *config.Config, rawBody [
 
 	// Ensure any non-standard role params (e.g. chat_template_kwargs,
 	// reasoning_effort) survive conversion into ExtraParams.
-	applyExtraParamsFromMerged(merged, role.Params, bifrostReq)
+	applyExtraParamsFromMerged(merged, role, bifrostReq)
 
 	return bifrostReq, roleName, role, nil
 }
 
-// applyExtraParamsFromMerged ensures custom role params that aren't standard
-// typed ChatParameters fields are populated in bifrostReq.Params.ExtraParams.
-func applyExtraParamsFromMerged(merged []byte, roleParams map[string]any, bifrostReq *schemas.BifrostChatRequest) {
-	if len(roleParams) == 0 {
+// applyExtraParamsFromMerged ensures custom role params (from Params, ParamMap,
+// or ParamOverrides) that aren't standard typed ChatParameters fields are
+// populated in bifrostReq.Params.ExtraParams.
+func applyExtraParamsFromMerged(merged []byte, role config.RoleConfig, bifrostReq *schemas.BifrostChatRequest) {
+	if len(role.Params) == 0 && len(role.ParamMap) == 0 && len(role.ParamOverrides) == 0 {
 		return
 	}
 	var payload map[string]any
@@ -472,13 +516,22 @@ func applyExtraParamsFromMerged(merged []byte, roleParams map[string]any, bifros
 	if bifrostReq.Params.ExtraParams == nil {
 		bifrostReq.Params.ExtraParams = make(map[string]any)
 	}
-	for k := range roleParams {
+	copyKey := func(k string) {
 		if isStandardOpenAIChatField(k) {
-			continue
+			return
 		}
 		if v, ok := payload[k]; ok {
 			bifrostReq.Params.ExtraParams[k] = v
 		}
+	}
+	for k := range role.Params {
+		copyKey(k)
+	}
+	for k := range role.ParamMap {
+		copyKey(k)
+	}
+	for k := range role.ParamOverrides {
+		copyKey(k)
 	}
 }
 
@@ -556,7 +609,7 @@ func prepareAnthropicRequest(ctx context.Context, cfg *config.Config, rawBody []
 		return nil, "", config.RoleConfig{}, fmt.Errorf("%w: %q", ErrUnknownRole, roleName)
 	}
 
-	merged, err := MergeRoleParams(rawBody, role.Params)
+	merged, err := ApplyRoleParams(rawBody, role)
 	if err != nil {
 		return nil, "", config.RoleConfig{}, err
 	}
@@ -579,7 +632,7 @@ func prepareAnthropicRequest(ctx context.Context, cfg *config.Config, rawBody []
 	bifrostReq.Model = role.Model
 	bifrostReq.Fallbacks = buildFallbacks(role)
 
-	applyExtraParamsFromMerged(merged, role.Params, bifrostReq)
+	applyExtraParamsFromMerged(merged, role, bifrostReq)
 
 	return bifrostReq, roleName, role, nil
 }
@@ -601,7 +654,7 @@ func (r *Router) Embeddings(ctx context.Context, rawBody []byte, headers http.He
 		return nil, nil, fmt.Errorf("%w: %q", ErrUnknownRole, roleName)
 	}
 
-	merged, err := MergeRoleParams(rawBody, role.Params)
+	merged, err := ApplyRoleParams(rawBody, role)
 	if err != nil {
 		return nil, nil, err
 	}
