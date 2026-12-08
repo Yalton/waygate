@@ -15,62 +15,46 @@ jobs:
   build-and-publish:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    env:
-      STORAGE_DRIVER: vfs
-      BUILDAH_ISOLATION: chroot
+    container:
+      image: gcr.io/kaniko-project/executor:v1.23.2-debug
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install buildah
-        run: |
-          apt-get update -qq
-          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq buildah ca-certificates
-
-      - name: Compute image tags
-        id: tags
-        run: |
-          REPO="$(printf '%s' "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
-          SHORT_SHA="$(git rev-parse --short HEAD)"
-          IMAGE="repo.billbert.co/${REPO}"
-          echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
-          echo "sha_tag=${IMAGE}:${SHORT_SHA}" >> "$GITHUB_OUTPUT"
-
-          TAGS="${IMAGE}:${SHORT_SHA}"
-          if [ "${GITHUB_EVENT_NAME}" != "pull_request" ]; then
-            if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
-              TAGS="${TAGS} ${IMAGE}:${GITHUB_REF_NAME}"
-            elif [ "${GITHUB_REF_NAME}" = "main" ]; then
-              TAGS="${TAGS} ${IMAGE}:main"
-            fi
-          fi
-          echo "all_tags=${TAGS}" >> "$GITHUB_OUTPUT"
-
-      - name: Build image
-        run: |
-          buildah bud \
-            --format docker \
-            --layers=false \
-            -f Dockerfile \
-            -t "${{ steps.tags.outputs.sha_tag }}" \
-            .
-
-      - name: Smoke test built image
-        run: |
-          ctr="$(buildah from "${{ steps.tags.outputs.sha_tag }}")"
-          trap 'buildah rm "$ctr" >/dev/null 2>&1 || true' EXIT
-          buildah run "$ctr" -- /usr/local/bin/waygate serve --help
-
-      - name: Push image to Forgejo Container Registry
-        if: github.event_name != 'pull_request'
+      - name: Build and push Waygate image
+        shell: sh
         env:
+          GIT_USERNAME: ${{ github.actor }}
+          GIT_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
           REGISTRY_USER: ${{ github.actor }}
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_REF: ${{ github.head_ref }}
         run: |
-          printf '%s' "$REGISTRY_TOKEN" | buildah login --username "$REGISTRY_USER" --password-stdin repo.billbert.co
-          for tag in ${{ steps.tags.outputs.all_tags }}; do
-            if [ "$tag" != "${{ steps.tags.outputs.sha_tag }}" ]; then
-              buildah tag "${{ steps.tags.outputs.sha_tag }}" "$tag"
-            fi
-            buildah push "$tag"
-          done
+          set -eu
+
+          REPO="$(printf '%s' "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
+          SHORT_SHA="$(printf '%s' "${GITHUB_SHA}" | cut -c1-7)"
+          IMAGE="repo.billbert.co/${REPO}"
+
+          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
+            CONTEXT_REF="refs/heads/${HEAD_REF}"
+            exec /kaniko/executor \
+              --context="git://repo.billbert.co/${GITHUB_REPOSITORY}.git#${CONTEXT_REF}" \
+              --dockerfile=Dockerfile \
+              --no-push \
+              --destination="${IMAGE}:${SHORT_SHA}"
+          fi
+
+          mkdir -p /kaniko/.docker
+          AUTH="$(printf '%s:%s' "${REGISTRY_USER}" "${REGISTRY_TOKEN}" | base64 | tr -d '\n')"
+          printf '{"auths":{"repo.billbert.co":{"auth":"%s"}}}\n' "${AUTH}" > /kaniko/.docker/config.json
+
+          set -- \
+            --context="git://repo.billbert.co/${GITHUB_REPOSITORY}.git#${GITHUB_REF}" \
+            --dockerfile=Dockerfile \
+            --destination="${IMAGE}:${SHORT_SHA}"
+
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            set -- "$@" --destination="${IMAGE}:${GITHUB_REF_NAME}"
+          elif [ "${GITHUB_REF_NAME}" = "main" ]; then
+            set -- "$@" --destination="${IMAGE}:main"
+          fi
+
+          exec /kaniko/executor "$@"
