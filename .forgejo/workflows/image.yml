@@ -15,44 +15,62 @@ jobs:
   build-and-publish:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      STORAGE_DRIVER: vfs
+      BUILDAH_ISOLATION: chroot
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+      - name: Install buildah
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq buildah ca-certificates
 
-      - name: Log in to Forgejo Container Registry
-        if: github.event_name != 'pull_request'
-        uses: docker/login-action@v3
-        with:
-          registry: repo.billbert.co
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Compute image tags
+        id: tags
+        run: |
+          REPO="$(printf '%s' "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
+          SHORT_SHA="$(git rev-parse --short HEAD)"
+          IMAGE="repo.billbert.co/${REPO}"
+          echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
+          echo "sha_tag=${IMAGE}:${SHORT_SHA}" >> "$GITHUB_OUTPUT"
 
-      - name: Docker metadata
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: repo.billbert.co/${{ github.repository }}
-          tags: |
-            type=ref,event=branch
-            type=ref,event=tag
-            type=sha,prefix=,format=short
+          TAGS="${IMAGE}:${SHORT_SHA}"
+          if [ "${GITHUB_EVENT_NAME}" != "pull_request" ]; then
+            if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+              TAGS="${TAGS} ${IMAGE}:${GITHUB_REF_NAME}"
+            elif [ "${GITHUB_REF_NAME}" = "main" ]; then
+              TAGS="${TAGS} ${IMAGE}:main"
+            fi
+          fi
+          echo "all_tags=${TAGS}" >> "$GITHUB_OUTPUT"
 
-      - name: Build and push image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: ./Dockerfile
-          platforms: linux/amd64
-          push: ${{ github.event_name != 'pull_request' }}
-          load: ${{ github.event_name == 'pull_request' }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+      - name: Build image
+        run: |
+          buildah bud \
+            --format docker \
+            --layers=false \
+            -f Dockerfile \
+            -t "${{ steps.tags.outputs.sha_tag }}" \
+            .
 
       - name: Smoke test built image
-        if: github.event_name == 'pull_request'
         run: |
-          IMAGE_TAG="$(printf '%s\n' "${{ steps.meta.outputs.tags }}" | head -n 1)"
-          docker run --rm "$IMAGE_TAG" serve --help
+          ctr="$(buildah from "${{ steps.tags.outputs.sha_tag }}")"
+          trap 'buildah rm "$ctr" >/dev/null 2>&1 || true' EXIT
+          buildah run "$ctr" -- /usr/local/bin/waygate serve --help
+
+      - name: Push image to Forgejo Container Registry
+        if: github.event_name != 'pull_request'
+        env:
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$REGISTRY_TOKEN" | buildah login --username "$REGISTRY_USER" --password-stdin repo.billbert.co
+          for tag in ${{ steps.tags.outputs.all_tags }}; do
+            if [ "$tag" != "${{ steps.tags.outputs.sha_tag }}" ]; then
+              buildah tag "${{ steps.tags.outputs.sha_tag }}" "$tag"
+            fi
+            buildah push "$tag"
+          done
