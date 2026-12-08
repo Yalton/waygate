@@ -63,6 +63,7 @@ ignore:
   - ".gitignore"
   - ".gitattributes"
   - ".fleet.json"
+  - ".deploy.json"
   - ".env.example"
   - "*.example.yaml"
   - "Dockerfile*"

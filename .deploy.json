@@ -1,0 +1,7 @@
+{
+  "target": "ancillabox",
+  "config_files": [
+    "waygate.yaml",
+    ".env"
+  ]
+}
