@@ -358,9 +358,14 @@ func (s *Server) writeCatalogResponse(w http.ResponseWriter, r *http.Request, vk
 	}
 	healthSnap := []health.UpstreamStatus{}
 	if s.health != nil {
+		providers := reachableProviders(s.router.Config(), vk)
 		for _, st := range s.health.Snapshot() {
-			// A key sees health only for the MCP namespaces it may call.
+			// A key sees health only for the MCP namespaces it may call and
+			// the providers its roles may route to.
 			if vk != nil && st.Kind == "mcp" && !vk.AllowsNamespace(st.Name) {
+				continue
+			}
+			if providers != nil && st.Kind == "provider" && !providers[st.Name] {
 				continue
 			}
 			healthSnap = append(healthSnap, st)
@@ -524,4 +529,34 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// reachableProviders returns the providers that a role the key may use can
+// route to, as primary or as an enabled fallback. It returns nil, meaning
+// every provider, when there is no key or the key may use every role.
+func reachableProviders(cfg *config.Config, vk *config.VirtualKey) map[string]bool {
+	if vk == nil || len(vk.AllowedRoles) == 0 {
+		return nil
+	}
+	for _, r := range vk.AllowedRoles {
+		if r == "*" {
+			return nil
+		}
+	}
+	out := map[string]bool{}
+	if cfg == nil {
+		return out
+	}
+	for name, role := range cfg.Roles {
+		if !vk.AllowsRole(name) {
+			continue
+		}
+		out[role.Provider] = true
+		if role.AllowFallbackEnabled() {
+			for _, fb := range role.Fallbacks {
+				out[fb.Provider] = true
+			}
+		}
+	}
+	return out
 }
