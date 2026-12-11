@@ -54,6 +54,8 @@ cp .env.example .env                   # set WAYGATE_ADMIN_TOKEN and provider ke
 docker compose up -d --build
 ```
 
+Keep secrets (virtual keys, provider API keys, MCP `Authorization` headers) in `.env` and refer to them from `waygate.yaml` as `${VAR}`. At startup Waygate logs a warning naming each plain-text secret field when the config file is readable by other users. It names fields only, never values.
+
 The container publishes on `127.0.0.1:8900` by default; set `WAYGATE_BIND=0.0.0.0` in `.env` to serve the LAN. Edits made at runtime are kept in the `waygate-data` volume. Services running on the Docker host are reachable from the container as `host.docker.internal`, so use that name instead of `127.0.0.1` in `waygate.yaml` and `.env`. The image does not include Node or Python, so stdio MCP servers launched with `npx` or `uvx` need a custom image or should be run as HTTP MCP servers instead.
 
 ### Modes
