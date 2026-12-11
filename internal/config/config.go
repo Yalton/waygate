@@ -35,13 +35,18 @@ type AuthConfig struct {
 	VirtualKeys []VirtualKey `yaml:"virtual_keys" json:"virtual_keys"`
 }
 
-// VirtualKey authenticates a client and scopes which model roles and MCP
-// namespaces it may access.
+// VirtualKey authenticates a client and scopes which model roles, MCP
+// namespaces and MCP tools it may access.
 type VirtualKey struct {
 	Name              string   `yaml:"name"`
 	Key               string   `yaml:"key"`
 	AllowedRoles      []string `yaml:"allowed_roles,omitempty"`
 	AllowedNamespaces []string `yaml:"allowed_namespaces,omitempty"`
+	// AllowedTools narrows MCP access to single tools, named as clients see
+	// them: "<namespace>__<tool>", "<namespace>__*" for every tool in a
+	// namespace, or "*". Empty means no tool limit beyond AllowedNamespaces.
+	// With a list, a namespace's resources and prompts need "<namespace>__*".
+	AllowedTools []string `yaml:"allowed_tools,omitempty"`
 }
 
 // AllowsRole reports whether this virtual key is permitted to call role.
@@ -70,6 +75,55 @@ func (k VirtualKey) AllowsNamespace(namespace string) bool {
 		}
 	}
 	return false
+}
+
+// AllowsTool reports whether this virtual key may call tool in namespace,
+// where tool is the client-facing tool name (dots replaced by "_"). Each
+// allowed_tools entry is split at its first "__" and compared field by field,
+// so "a__*" never matches a namespace "a_". It does not check
+// AllowedNamespaces; callers check both.
+func (k VirtualKey) AllowsTool(namespace, tool string) bool {
+	if len(k.AllowedTools) == 0 {
+		return true
+	}
+	for _, entry := range k.AllowedTools {
+		if entry == "*" {
+			return true
+		}
+		ns, t, ok := strings.Cut(entry, "__")
+		if ok && ns == namespace && (t == "*" || t == tool) {
+			return true
+		}
+	}
+	return false
+}
+
+// AllowsWholeNamespace reports whether AllowedTools grants every tool in
+// namespace (no list, "*" or "<namespace>__*"). Resources and prompts of a
+// namespace require this, since they are not tools.
+func (k VirtualKey) AllowsWholeNamespace(namespace string) bool {
+	if len(k.AllowedTools) == 0 {
+		return true
+	}
+	for _, t := range k.AllowedTools {
+		if t == "*" || t == namespace+"__*" {
+			return true
+		}
+	}
+	return false
+}
+
+// validAllowedTool reports whether entry is "*", "<namespace>__*" or
+// "<namespace>__<tool>" with no other wildcard.
+func validAllowedTool(entry string) bool {
+	if entry == "*" {
+		return true
+	}
+	ns, tool, ok := strings.Cut(entry, "__")
+	if !ok || ns == "" || tool == "" || strings.ContainsAny(ns, ".*") || strings.Contains(entry, ".") {
+		return false
+	}
+	return tool == "*" || !strings.Contains(tool, "*")
 }
 
 // MCPConfig configures the unified Streamable HTTP MCP switchboard (/mcp).
@@ -341,6 +395,11 @@ func (c *Config) Validate() error {
 			}
 			seenKeys[vk.Key] = struct{}{}
 		}
+		for _, entry := range vk.AllowedTools {
+			if !validAllowedTool(entry) {
+				errs = append(errs, fmt.Errorf("auth.virtual_keys[%d] (%s): allowed_tools entry %q must be \"*\", \"<namespace>__*\" or \"<namespace>__<tool>\"", i, vk.Name, entry))
+			}
+		}
 	}
 
 	for roleName, role := range c.Roles {
@@ -410,6 +469,9 @@ func (c *Config) Clone() *Config {
 			}
 			if vk.AllowedNamespaces != nil {
 				vkCopy.AllowedNamespaces = append([]string(nil), vk.AllowedNamespaces...)
+			}
+			if vk.AllowedTools != nil {
+				vkCopy.AllowedTools = append([]string(nil), vk.AllowedTools...)
 			}
 			cp.Auth.VirtualKeys[i] = vkCopy
 		}

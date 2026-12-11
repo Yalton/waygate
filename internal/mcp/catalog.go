@@ -51,6 +51,9 @@ func (s *Switchboard) Catalog(ctx context.Context, vk *config.VirtualKey, refres
 
 		toolNames := make([]string, 0, len(c.tools))
 		for _, t := range c.tools {
+			if !ToolAllowed(vk, ns, t.Name) {
+				continue
+			}
 			toolNames = append(toolNames, PrefixName(ns, t.Name))
 		}
 

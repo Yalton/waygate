@@ -22,6 +22,16 @@ auth:
     #   key: "${WAYGATE_WORKER_KEY}"
     #   allowed_roles: ["local-fast", "embed"]
     #   allowed_namespaces: ["docs", "search"]
+    # allowed_tools narrows a key to single tools, named as clients see them:
+    # "<namespace>__<tool>", "<namespace>__*" or "*". Other tools are hidden
+    # from tools/list and refused on tools/call. Resources and prompts of a
+    # namespace need "<namespace>__*". An empty allowed_roles allows every role,
+    # so a key meant for MCP only lists a role name that does not exist.
+    # - name: job-submitter
+    #   key: "${WAYGATE_JOB_SUBMITTER_KEY}"
+    #   allowed_roles: [disabled]
+    #   allowed_namespaces: ["vapula"]
+    #   allowed_tools: ["vapula__submit_job", "vapula__job_status"]
 
 # Model calls have no Waygate timeout: a call ends only when the client
 # disconnects or the upstream finishes or fails. Roles and providers have no
