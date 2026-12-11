@@ -306,7 +306,6 @@
             <th>Role</th>
             <th>Primary Target</th>
             <th>Fallback Policy</th>
-            <th>Timeout</th>
             <th>Description</th>
             {{ if .IsAdmin }}<th>Actions</th>{{ end }}
           </tr>
@@ -317,12 +316,11 @@
             <td><code>{{ .Name }}</code></td>
             <td><code>{{ .Provider }}/{{ .Model }}</code></td>
             <td>{{ .FallbackSummary }}</td>
-            <td>{{ if .TimeoutSeconds }}{{ .TimeoutSeconds }}s{{ else }}default{{ end }}</td>
             <td>{{ .Description }}</td>
             {{ if $.IsAdmin }}
             <td class="actions">
               <div class="actions-row">
-                <button class="secondary sm" onclick="openRoleModal('{{ .Name }}','{{ .Provider }}','{{ .Model }}',{{ .AllowFallback }},{{ .TimeoutSeconds }},'{{ .Description }}','{{ .ParamsJSON }}')">Edit</button>
+                <button class="secondary sm" onclick="openRoleModal('{{ .Name }}','{{ .Provider }}','{{ .Model }}',{{ .AllowFallback }},'{{ .Description }}','{{ .ParamsJSON }}')">Edit</button>
                 <button class="danger sm" onclick="deleteRole('{{ .Name }}')">Delete</button>
               </div>
             </td>
@@ -351,7 +349,6 @@
             <th>Type</th>
             <th>Base URL</th>
             <th>Auth</th>
-            <th>Timeout</th>
             {{ if .IsAdmin }}<th>Actions</th>{{ end }}
           </tr>
         </thead>
@@ -362,11 +359,10 @@
             <td><code>{{ .Type }}</code></td>
             <td><code>{{ if .BaseURL }}{{ .BaseURL }}{{ else }}(default){{ end }}</code></td>
             <td>{{ if .Keyless }}<span class="badge badge-unknown">keyless</span>{{ else if .HasAPIKey }}<code>••••••••</code>{{ else }}<span class="badge badge-degraded">unset</span>{{ end }}</td>
-            <td>{{ .TimeoutSeconds }}s</td>
             {{ if $.IsAdmin }}
             <td class="actions">
               <div class="actions-row">
-                <button class="secondary sm" onclick="openProviderModal('{{ .Name }}','{{ .Type }}','{{ .BaseURL }}',{{ .Keyless }},{{ .HasAPIKey }},'{{ .PriorityHeader }}',{{ .TimeoutSeconds }})">Edit</button>
+                <button class="secondary sm" onclick="openProviderModal('{{ .Name }}','{{ .Type }}','{{ .BaseURL }}',{{ .Keyless }},{{ .HasAPIKey }},'{{ .PriorityHeader }}')">Edit</button>
                 <button class="danger sm" onclick="deleteProvider('{{ .Name }}')">Delete</button>
               </div>
             </td>
@@ -496,15 +492,9 @@
           </select>
         </div>
       </div>
-      <div class="field-row">
-        <div class="field">
-          <label>Upstream Model</label>
-          <input id="role-model" type="text" placeholder="e.g. qwen3-32b">
-        </div>
-        <div class="field">
-          <label>Timeout Override (seconds, 0 = default)</label>
-          <input id="role-timeout" type="number" value="0">
-        </div>
+      <div class="field">
+        <label>Upstream Model</label>
+        <input id="role-model" type="text" placeholder="e.g. qwen3-32b">
       </div>
       <div class="field">
         <label>Description</label>
@@ -555,13 +545,9 @@
           <input id="prov-key" type="password" placeholder="•••••••• to keep existing">
         </div>
         <div class="field">
-          <label>Timeout (seconds)</label>
-          <input id="prov-timeout" type="number" value="120">
+          <label>Priority Header (optional, e.g. X-Priority)</label>
+          <input id="prov-prio" type="text" placeholder="">
         </div>
-      </div>
-      <div class="field">
-        <label>Priority Header (optional, e.g. X-Priority)</label>
-        <input id="prov-prio" type="text" placeholder="">
       </div>
       <div class="checkbox-row">
         <input id="prov-keyless" type="checkbox">
@@ -811,7 +797,7 @@
     }
 
     // --- Roles ---
-    function openRoleModal(name, provider, model, allowFallback, timeout, desc, paramsJSON) {
+    function openRoleModal(name, provider, model, allowFallback, desc, paramsJSON) {
       document.getElementById('role-modal-title').textContent = name ? ('Edit Role: ' + name) : 'Add Model Role';
       const nameEl = document.getElementById('role-name');
       nameEl.value = name || '';
@@ -819,7 +805,6 @@
       if (provider) document.getElementById('role-provider').value = provider;
       document.getElementById('role-model').value = model || '';
       document.getElementById('role-fallback').checked = name ? !!allowFallback : true;
-      document.getElementById('role-timeout').value = timeout || 0;
       document.getElementById('role-desc').value = desc || '';
       document.getElementById('role-params').value = paramsJSON || '';
       document.getElementById('role-modal').classList.add('open');
@@ -832,7 +817,6 @@
         provider: document.getElementById('role-provider').value,
         model: document.getElementById('role-model').value.trim(),
         allow_fallback: document.getElementById('role-fallback').checked,
-        timeout_seconds: parseInt(document.getElementById('role-timeout').value, 10) || 0,
         description: document.getElementById('role-desc').value.trim()
       };
       const rawParams = document.getElementById('role-params').value.trim();
@@ -862,7 +846,7 @@
     }
 
     // --- Providers ---
-    function openProviderModal(name, type, baseURL, keyless, hasKey, prioHdr, timeout) {
+    function openProviderModal(name, type, baseURL, keyless, hasKey, prioHdr) {
       document.getElementById('provider-modal-title').textContent = name ? ('Edit Provider: ' + name) : 'Add Provider';
       const nameEl = document.getElementById('prov-name');
       nameEl.value = name || '';
@@ -872,7 +856,6 @@
       document.getElementById('prov-keyless').checked = !!keyless;
       document.getElementById('prov-key').value = hasKey ? '••••••••' : '';
       document.getElementById('prov-prio').value = prioHdr || '';
-      document.getElementById('prov-timeout').value = timeout || 120;
       document.getElementById('provider-modal').classList.add('open');
     }
 
@@ -884,8 +867,7 @@
         base_url: document.getElementById('prov-url').value.trim(),
         keyless: document.getElementById('prov-keyless').checked,
         api_key: document.getElementById('prov-key').value.trim(),
-        priority_header: document.getElementById('prov-prio').value.trim(),
-        timeout_seconds: parseInt(document.getElementById('prov-timeout').value, 10) || 120
+        priority_header: document.getElementById('prov-prio').value.trim()
       };
       try {
         await api('PUT', '/api/v1/admin/providers/' + encodeURIComponent(name), payload);

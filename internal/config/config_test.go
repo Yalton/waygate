@@ -208,3 +208,31 @@ roles:
 		t.Fatalf("unexpected validation error: %v", err)
 	}
 }
+
+// Configs written before waygate-8ht carry timeout_seconds on roles and
+// providers. The key is gone, but those files must still load.
+func TestLegacyRoleAndProviderTimeoutsStillLoad(t *testing.T) {
+	raw := []byte(`
+providers:
+  agentbox:
+    type: openai
+    base_url: "http://127.0.0.1:8080/v1"
+    keyless: true
+    timeout_seconds: 86400
+roles:
+  deep:
+    provider: agentbox
+    model: m
+    timeout_seconds: 600
+`)
+	cfg, err := Parse(raw, func(string) (string, bool) { return "", false })
+	if err != nil {
+		t.Fatalf("Parse legacy config: %v", err)
+	}
+	if _, ok := cfg.Roles["deep"]; !ok {
+		t.Fatalf("role deep missing after parse")
+	}
+	if cfg.Providers["agentbox"].BaseURL == "" {
+		t.Fatalf("provider agentbox missing after parse")
+	}
+}

@@ -74,7 +74,7 @@ func TestRemoteAdminCLICommands(t *testing.T) {
 	}
 
 	buf.Reset()
-	if err := RunRoleCommand(append([]string{"set", "fast", "--provider", "local", "--model", "m2", "--no-fallback", "--timeout", "180", "--param", "temperature=0.1"}, common...), &buf); err != nil {
+	if err := RunRoleCommand(append([]string{"set", "fast", "--provider", "local", "--model", "m2", "--no-fallback", "--param", "temperature=0.1"}, common...), &buf); err != nil {
 		t.Fatalf("role set: %v", err)
 	}
 	if err := RunRoleCommand(append([]string{"list"}, common...), &buf); err != nil {

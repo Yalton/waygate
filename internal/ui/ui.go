@@ -51,7 +51,6 @@ type RoleRow struct {
 	Model           string
 	AllowFallback   bool
 	FallbackSummary string
-	TimeoutSeconds  int
 	ParamsJSON      string
 	Description     string
 }
@@ -64,7 +63,6 @@ type ProviderRow struct {
 	Keyless        bool
 	HasAPIKey      bool
 	PriorityHeader string
-	TimeoutSeconds int
 }
 
 // MCPRow combines live catalog metadata with redacted server configuration.
@@ -157,7 +155,6 @@ func BuildPageData(r *http.Request, dp DataProvider) PageData {
 				Keyless:        p.Keyless,
 				HasAPIKey:      p.APIKey != "",
 				PriorityHeader: p.PriorityHeader,
-				TimeoutSeconds: p.TimeoutSeconds,
 			})
 		}
 
@@ -192,7 +189,6 @@ func BuildPageData(r *http.Request, dp DataProvider) PageData {
 				Model:           rc.Model,
 				AllowFallback:   rc.AllowFallbackEnabled(),
 				FallbackSummary: fbSummary,
-				TimeoutSeconds:  rc.TimeoutSeconds,
 				ParamsJSON:      paramsJSON,
 				Description:     rc.Description,
 			})

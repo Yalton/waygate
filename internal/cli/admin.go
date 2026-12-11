@@ -325,7 +325,6 @@ func RunRoleCommand(args []string, out io.Writer) error {
 		provider := fs.String("provider", "", "Upstream provider name")
 		model := fs.String("model", "", "Upstream model identifier")
 		noFallback := fs.Bool("no-fallback", false, "Set allow_fallback: false (fail-fast)")
-		timeout := fs.Int("timeout", 0, "Per-role timeout in seconds")
 		desc := fs.String("description", "", "Role description")
 		var params stringSliceFlag
 		fs.Var(&params, "param", "Default request param k=v (repeatable; JSON values supported)")
@@ -333,7 +332,7 @@ func RunRoleCommand(args []string, out io.Writer) error {
 			return err
 		}
 		if fs.NArg() < 1 || strings.TrimSpace(*provider) == "" || strings.TrimSpace(*model) == "" {
-			return errors.New("usage: waygate role set <role> --provider <p> --model <m> [--no-fallback] [--timeout 120] [--param k=v]")
+			return errors.New("usage: waygate role set <role> --provider <p> --model <m> [--no-fallback] [--param k=v]")
 		}
 		roleName := fs.Arg(0)
 		allowFB := !*noFallback
@@ -350,11 +349,10 @@ func RunRoleCommand(args []string, out io.Writer) error {
 			return err
 		}
 		payload := config.RoleConfig{
-			Provider:       strings.TrimSpace(*provider),
-			Model:          strings.TrimSpace(*model),
-			AllowFallback:  &allowFB,
-			TimeoutSeconds: *timeout,
-			Description:    *desc,
+			Provider:      strings.TrimSpace(*provider),
+			Model:         strings.TrimSpace(*model),
+			AllowFallback: &allowFB,
+			Description:   *desc,
 		}
 		if len(paramMap) > 0 {
 			payload.Params = paramMap
@@ -443,7 +441,6 @@ func RunProviderCommand(args []string, out io.Writer) error {
 		keyless := fs.Bool("keyless", false, "Keyless upstream (no API key)")
 		apiKey := fs.String("api-key", "", "API key or ${ENV_VAR} reference")
 		prioHdr := fs.String("priority-header", "", "Priority header name")
-		timeout := fs.Int("timeout", 120, "Timeout in seconds")
 		if err := fs.Parse(reorderFlagsFirst(rest, map[string]bool{"keyless": true})); err != nil {
 			return err
 		}
@@ -461,7 +458,6 @@ func RunProviderCommand(args []string, out io.Writer) error {
 			Keyless:        *keyless,
 			APIKey:         strings.TrimSpace(*apiKey),
 			PriorityHeader: strings.TrimSpace(*prioHdr),
-			TimeoutSeconds: *timeout,
 		}
 		if _, err := c.do(http.MethodPut, "/api/v1/admin/providers/"+url.PathEscape(name), payload); err != nil {
 			return err
