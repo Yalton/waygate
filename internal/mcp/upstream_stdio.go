@@ -127,7 +127,7 @@ func (u *StdioUpstream) ensureStarted(ctx context.Context) error {
 
 func (u *StdioUpstream) readLoop(stdout io.Reader) {
 	scanner := bufio.NewScanner(stdout)
-	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	scanner.Buffer(make([]byte, 0, 64*1024), maxUpstreamMessageBytes)
 	for scanner.Scan() {
 		line := scanner.Bytes()
 		if len(line) == 0 {
