@@ -380,6 +380,9 @@ func (s *Switchboard) rpcToolsList(ctx context.Context, req JSONRPCRequest, vk *
 			continue
 		}
 		for _, t := range nsTools {
+			if !ToolAllowed(vk, ns, t.Name) {
+				continue
+			}
 			t.Name = PrefixName(ns, t.Name)
 			tools = append(tools, t)
 		}
@@ -415,6 +418,9 @@ func (s *Switchboard) rpcToolsCall(ctx context.Context, req JSONRPCRequest, vk *
 			}
 		}
 	}
+	if !ToolAllowed(vk, ns, localName) {
+		return marshalRPCError(req.ID, -32003, fmt.Sprintf("tool %q is not allowed for this virtual key", PrefixName(ns, localName)))
+	}
 	forwardParams, _ := json.Marshal(map[string]any{
 		"name":      localName,
 		"arguments": json.RawMessage(defaultJSONObject(params.Arguments)),
@@ -430,7 +436,7 @@ func (s *Switchboard) rpcToolsCall(ctx context.Context, req JSONRPCRequest, vk *
 func (s *Switchboard) rpcResourcesList(ctx context.Context, req JSONRPCRequest, vk *config.VirtualKey) []byte {
 	resources := make([]Resource, 0)
 	for _, ns := range s.Namespaces() {
-		if !NamespaceAllowed(vk, ns) {
+		if !WholeNamespaceAllowed(vk, ns) {
 			continue
 		}
 		rawRes, err := s.callUpstream(ctx, ns, "resources/list", json.RawMessage(`{}`))
@@ -464,7 +470,7 @@ func (s *Switchboard) rpcResourcesRead(ctx context.Context, req JSONRPCRequest, 
 	if !ok {
 		return marshalRPCError(req.ID, -32602, fmt.Sprintf("resource uri %q must use waygate://<namespace>/<uri>", params.URI))
 	}
-	if !NamespaceAllowed(vk, ns) {
+	if !WholeNamespaceAllowed(vk, ns) {
 		return marshalRPCError(req.ID, -32003, fmt.Sprintf("namespace %q is not allowed for this virtual key", ns))
 	}
 	forwardParams, _ := json.Marshal(map[string]any{"uri": origURI})
@@ -479,7 +485,7 @@ func (s *Switchboard) rpcResourcesRead(ctx context.Context, req JSONRPCRequest, 
 func (s *Switchboard) rpcPromptsList(ctx context.Context, req JSONRPCRequest, vk *config.VirtualKey) []byte {
 	prompts := make([]Prompt, 0)
 	for _, ns := range s.Namespaces() {
-		if !NamespaceAllowed(vk, ns) {
+		if !WholeNamespaceAllowed(vk, ns) {
 			continue
 		}
 		rawRes, err := s.callUpstream(ctx, ns, "prompts/list", json.RawMessage(`{}`))
@@ -513,7 +519,7 @@ func (s *Switchboard) rpcPromptsGet(ctx context.Context, req JSONRPCRequest, vk 
 	if !ok {
 		return marshalRPCError(req.ID, -32602, fmt.Sprintf("prompt name %q must be prefixed with <namespace>.<prompt> or <namespace>__<prompt>", params.Name))
 	}
-	if !NamespaceAllowed(vk, ns) {
+	if !WholeNamespaceAllowed(vk, ns) {
 		return marshalRPCError(req.ID, -32003, fmt.Sprintf("namespace %q is not allowed for this virtual key", ns))
 	}
 	forward := map[string]any{"name": localName}

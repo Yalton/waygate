@@ -55,3 +55,24 @@ func NamespaceAllowed(vk *config.VirtualKey, namespace string) bool {
 	}
 	return vk.AllowsNamespace(namespace)
 }
+
+// ToolAllowed checks whether vk (nil = open mode) may call the upstream tool
+// localName in namespace. Names are compared in their client-facing form, so
+// "ns.tool", "ns__tool" and upstream names containing dots all match the
+// same allowed_tools entry.
+func ToolAllowed(vk *config.VirtualKey, namespace, localName string) bool {
+	if vk == nil {
+		return true
+	}
+	return vk.AllowsNamespace(namespace) && vk.AllowsTool(PrefixName(namespace, localName))
+}
+
+// WholeNamespaceAllowed checks whether vk (nil = open mode) may use everything
+// in namespace, including resources and prompts, which allowed_tools cannot
+// name individually.
+func WholeNamespaceAllowed(vk *config.VirtualKey, namespace string) bool {
+	if vk == nil {
+		return true
+	}
+	return vk.AllowsNamespace(namespace) && vk.AllowsWholeNamespace(namespace)
+}
