@@ -173,3 +173,46 @@ func TestPageLinksFaviconAndLogo(t *testing.T) {
 		}
 	}
 }
+
+func TestSignedOutPageShowsNoUpstreamData(t *testing.T) {
+	cfg := &config.Config{
+		Providers: map[string]config.ProviderConfig{
+			"secret-provider": {Type: "openai", BaseURL: "http://10.9.9.9:8000"},
+		},
+		Roles: map[string]config.RoleConfig{
+			"secret-role": {Provider: "secret-provider", Model: "m"},
+		},
+	}
+	tr := health.NewTracker(config.HealthConfig{WindowSize: 10, FailureThreshold: 1}, nil)
+	tr.Register("mcp", "secret-mcp", "")
+	tr.Record("mcp", "secret-mcp", errors.New("dial tcp 10.9.9.9:443: connection refused"))
+	sb := mcp.NewSwitchboard(config.MCPConfig{})
+	defer sb.Close()
+
+	for _, adminEnabled := range []bool{true, false} {
+		h := Handler(DataProvider{
+			Config:       cfg,
+			Switchboard:  sb,
+			Health:       tr,
+			AdminEnabled: func() bool { return adminEnabled },
+			IsAdmin:      func(*http.Request) bool { return false },
+		})
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ui", nil))
+		body := rec.Body.String()
+		if rec.Code != http.StatusOK {
+			t.Fatalf("adminEnabled=%v: status %d", adminEnabled, rec.Code)
+		}
+		for _, leak := range []string{"10.9.9.9", "connection refused", "secret-provider", "secret-role", "secret-mcp"} {
+			if strings.Contains(body, leak) {
+				t.Errorf("adminEnabled=%v: signed-out page contains %q", adminEnabled, leak)
+			}
+		}
+		if adminEnabled && !strings.Contains(body, "admin-token-input") {
+			t.Errorf("signed-out page has no sign-in form")
+		}
+		if !adminEnabled && !strings.Contains(body, "WAYGATE_ADMIN_TOKEN") {
+			t.Errorf("page without an admin token does not say how to enable sign-in")
+		}
+	}
+}

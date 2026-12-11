@@ -260,14 +260,15 @@ func TestHTTPServerMCPEndpointAndCatalog(t *testing.T) {
 		t.Fatalf("unexpected /api/v1/catalog response: status=%d body=%s", resp.StatusCode, string(raw))
 	}
 
-	// GET /ui renders HTML status page
+	// GET /ui without an admin session renders the locked page: no roles or
+	// MCP namespaces. With no admin token configured it says how to enable one.
 	resp, err = http.Get(srv.URL + "/ui")
 	if err != nil {
 		t.Fatalf("GET /ui: %v", err)
 	}
 	raw, _ = io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), "Waygate") || !strings.Contains(string(raw), "local-fast") || !strings.Contains(string(raw), "demo") {
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), "Waygate") || strings.Contains(string(raw), "local-fast") || !strings.Contains(string(raw), "WAYGATE_ADMIN_TOKEN") {
 		t.Fatalf("unexpected /ui response: status=%d", resp.StatusCode)
 	}
 }

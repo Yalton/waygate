@@ -83,9 +83,13 @@ type MCPRow struct {
 
 // PageData holds the view model rendered into templates/index.html.
 type PageData struct {
-	GeneratedAt   string
-	AdminEnabled  bool
-	IsAdmin       bool
+	GeneratedAt  string
+	AdminEnabled bool
+	IsAdmin      bool
+	// Locked is true when the viewer is not signed in as admin. The page then
+	// shows only the sign-in form and none of the roles, providers, MCP
+	// servers or health below.
+	Locked        bool
 	Roles         []RoleRow
 	Providers     []ProviderRow
 	ProviderNames []string
@@ -130,6 +134,10 @@ func BuildPageData(r *http.Request, dp DataProvider) PageData {
 	}
 	if dp.IsAdmin != nil && r != nil {
 		data.IsAdmin = dp.IsAdmin(r)
+	}
+	if !data.IsAdmin {
+		data.Locked = true
+		return data
 	}
 
 	cfg := dp.Config

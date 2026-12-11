@@ -155,6 +155,18 @@ func TestAdminAuthSplitLiveCRUDAndHotReload(t *testing.T) {
 		t.Fatalf("expected HttpOnly admin session cookie, got %+v", adminCookie)
 	}
 
+	// 3b. /ui shows configuration and health only to a signed-in admin.
+	for _, anon := range []struct{ name, token string }{{"no credentials", ""}, {"client virtual key", "wg-client-only"}} {
+		resp, body = doReq(http.MethodGet, "/ui", anon.token, "", nil)
+		if resp.StatusCode != http.StatusOK || strings.Contains(body, llm1.URL) || !strings.Contains(body, "admin-token-input") {
+			t.Fatalf("/ui with %s: want sign-in form and no provider data, got status=%d leaked=%v", anon.name, resp.StatusCode, strings.Contains(body, llm1.URL))
+		}
+	}
+	resp, body = doReq(http.MethodGet, "/ui", "", "", adminCookie)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, llm1.URL) {
+		t.Fatalf("/ui with admin cookie: want provider data, got status=%d", resp.StatusCode)
+	}
+
 	// 4. Test draft MCP server BEFORE saving using cookie auth.
 	draftMCP := `{"transport":"http","url":"` + mcpSrv.URL + `","headers":{"Authorization":"Bearer mcp-secret"}}`
 	resp, body = doReq(http.MethodPost, "/api/v1/admin/mcp/live/test", "", draftMCP, adminCookie)
