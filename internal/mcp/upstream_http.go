@@ -224,9 +224,14 @@ func (u *HTTPUpstream) doHTTP(ctx context.Context, sid, method string, params js
 	return rpcResp.Result, resp.StatusCode, nil
 }
 
+// maxUpstreamMessageBytes caps one JSON-RPC message (one SSE data line or one stdio
+// line) read from an upstream. mlbox returns generated audio inline: a 300 s song is
+// about 19 MB of base64, so 4 MiB was too small.
+const maxUpstreamMessageBytes = 64 << 20
+
 func readSSEResponse(r io.Reader, wantID int64) (*JSONRPCResponse, error) {
 	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	scanner.Buffer(make([]byte, 0, 64*1024), maxUpstreamMessageBytes)
 	var last *JSONRPCResponse
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
