@@ -356,11 +356,15 @@ func (s *Server) writeCatalogResponse(w http.ResponseWriter, r *http.Request, vk
 	} else {
 		mcpCatalog = []mcp.NamespaceCatalog{}
 	}
-	var healthSnap []health.UpstreamStatus
+	healthSnap := []health.UpstreamStatus{}
 	if s.health != nil {
-		healthSnap = s.health.Snapshot()
-	} else {
-		healthSnap = []health.UpstreamStatus{}
+		for _, st := range s.health.Snapshot() {
+			// A key sees health only for the MCP namespaces it may call.
+			if vk != nil && st.Kind == "mcp" && !vk.AllowsNamespace(st.Name) {
+				continue
+			}
+			healthSnap = append(healthSnap, st)
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"models":         models.Data,
