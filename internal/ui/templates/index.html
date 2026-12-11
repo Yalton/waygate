@@ -219,11 +219,20 @@
             <button type="submit" class="sm">Sign In</button>
           </form>
         {{ else }}
-          <span class="badge badge-unknown">Read-Only (set WAYGATE_ADMIN_TOKEN)</span>
+          <span class="badge badge-unknown">Locked (set WAYGATE_ADMIN_TOKEN)</span>
         {{ end }}
       </div>
     </header>
 
+    {{ if .Locked }}
+    <section class="locked">
+      {{ if .AdminEnabled }}
+      <p>Sign in with the admin token to see roles, providers, MCP servers and upstream health.</p>
+      {{ else }}
+      <p>The control panel needs an admin token. Set <code>WAYGATE_ADMIN_TOKEN</code> and restart Waygate, then sign in here.</p>
+      {{ end }}
+    </section>
+    {{ else }}
     <div class="cards">
       <div class="card">
         <div class="label">Model Roles</div>
@@ -411,6 +420,7 @@
       <p class="empty">No upstream health records yet.</p>
       {{ end }}
     </section>
+    {{ end }}
   </div>
 
   <!-- MCP Modal -->

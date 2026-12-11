@@ -40,7 +40,7 @@ Every route the server registers, written exactly as it appears in `internal/ser
 | --- | --- | --- |
 | `GET /healthz` | none | Liveness: `{"status":"ok"}` |
 | `GET /readyz` | none | Readiness: 503 until the router has loaded providers and roles |
-| `GET /ui` | none to view, admin to edit | Control panel (read-only until signed in) |
+| `GET /ui` | admin to view and edit | Control panel; without an admin session it renders only the sign-in form and no configuration or health |
 | `POST /ui/login` | admin token in the JSON body | Sets an HttpOnly admin session cookie |
 | `POST /ui/logout` | none | Clears the admin session cookie |
 | `GET /favicon.ico` | none | Embedded favicon |

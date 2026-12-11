@@ -35,14 +35,14 @@ waygate mcp list
 go build -o waygate ./cmd/waygate
 cp waygate.example.yaml waygate.yaml   # edit providers, roles and MCP servers
 
-export WAYGATE_ADMIN_TOKEN=change-me          # unlocks /ui editing and /api/v1/admin/*
+export WAYGATE_ADMIN_TOKEN=change-me          # unlocks /ui and /api/v1/admin/*
 export WAYGATE_CLIENT_KEY=wg-your-client-key  # virtual key that clients send
 export WAYGATE_STATE_FILE=./waygate-state.json # keeps runtime edits across restarts
 
 ./waygate serve --config waygate.yaml
 ```
 
-Open <http://127.0.0.1:8900/ui>. `GET /healthz` and `GET /readyz` report liveness and readiness.
+Open <http://127.0.0.1:8900/ui> and sign in with the admin token; signed out, the page shows nothing about roles, providers, MCP servers or health. `GET /healthz` and `GET /readyz` report liveness and readiness.
 
 Values in the YAML file may use `${ENV_VAR}` and `${ENV_VAR:-default}`, so no hosts or secrets need to be written into it.
 
@@ -95,7 +95,7 @@ plus optional `ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN` exports to route mod
 | `POST /mcp` | virtual key | Aggregated MCP switchboard (Streamable HTTP) |
 | `GET /api/v1/catalog` | virtual key | Tool catalog and upstream health |
 | `/api/v1/admin/{mcp,roles,providers}/...` | admin token | Runtime create, update, delete and test |
-| `GET /ui` | none to view, admin token to edit | Control panel |
+| `GET /ui` | admin token (sign in on the page) | Control panel; signed out it shows only the sign-in form |
 | `GET /healthz`, `GET /readyz` | none | Liveness and readiness |
 
 Every response carries an `X-Request-Id` header. Waygate keeps a caller-supplied `X-Request-Id` (up to 128 printable characters) and otherwise makes one; a caller-supplied ID is not checked for uniqueness, so treat it as a correlation hint, not proof of origin. When a model call ends, Waygate writes one log line to stderr with that ID, the endpoint, role, the provider and model that served the call (`fallback=true` when a fallback target answered), whether it streamed, the duration, time to first token, token counts and how it ended:
