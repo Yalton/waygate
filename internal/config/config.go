@@ -128,7 +128,6 @@ type ProviderConfig struct {
 	PriorityHeader      string            `yaml:"priority_header,omitempty" json:"priority_header,omitempty"`
 	PriorityKeys        map[string]string `yaml:"priority_keys,omitempty" json:"priority_keys,omitempty"`
 	ExtraHeaders        map[string]string `yaml:"extra_headers,omitempty" json:"extra_headers,omitempty"`
-	TimeoutSeconds      int               `yaml:"timeout_seconds,omitempty" json:"timeout_seconds,omitempty"`
 	HealthURL           string            `yaml:"health_url,omitempty" json:"health_url,omitempty"`
 	MaxRetries          int               `yaml:"max_retries,omitempty" json:"max_retries,omitempty"`
 	AllowPrivateNetwork *bool             `yaml:"allow_private_network,omitempty" json:"allow_private_network,omitempty"`
@@ -186,7 +185,6 @@ type RoleConfig struct {
 	ParamMap        map[string]map[string]any `yaml:"param_map,omitempty" json:"param_map,omitempty"`
 	ContextLength   int                       `yaml:"context_length,omitempty" json:"context_length,omitempty"`
 	MaxOutputTokens int                       `yaml:"max_output_tokens,omitempty" json:"max_output_tokens,omitempty"`
-	TimeoutSeconds  int                       `yaml:"timeout_seconds,omitempty" json:"timeout_seconds,omitempty"`
 }
 
 // AllowFallbackEnabled reports whether fallback routing is allowed for this role.
@@ -269,17 +267,14 @@ func (c *Config) ApplyDefaults() {
 		c.Server.ReadTimeout = 30 * time.Second
 	}
 	// WriteTimeout defaults to 0 (disabled) so long-running SSE reasoning or
-	// background streams are governed by per-role/per-provider context timeouts
-	// instead of being hard-killed by http.Server.
+	// background streams are never hard-killed by http.Server. Model calls
+	// end only when the client disconnects or the upstream finishes or fails.
 	if c.Server.WriteTimeout < 0 {
 		c.Server.WriteTimeout = 0
 	}
 	for name, p := range c.Providers {
 		if strings.TrimSpace(p.Type) == "" {
 			p.Type = "openai"
-		}
-		if p.TimeoutSeconds <= 0 {
-			p.TimeoutSeconds = 120
 		}
 		c.Providers[name] = p
 	}

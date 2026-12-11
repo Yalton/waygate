@@ -4,7 +4,7 @@
 server:
   listen: "${WAYGATE_LISTEN:-127.0.0.1:8900}"
   read_timeout: 30s
-  write_timeout: 0s # 0 disables http.Server write deadline so long SSE streams rely on per-role/provider timeouts
+  write_timeout: 0s # 0 disables the http.Server write deadline so long SSE streams are never cut
   state_file: "${WAYGATE_STATE_FILE:-}" # Optional persistent live overlay JSON (e.g. /data/waygate-state.json)
 
 # Admin token protects /api/v1/admin/* and interactive /ui mutations.
@@ -23,6 +23,10 @@ auth:
     #   allowed_roles: ["local-fast", "embed"]
     #   allowed_namespaces: ["docs", "search"]
 
+# Model calls have no Waygate timeout: a call ends only when the client
+# disconnects or the upstream finishes or fails. Roles and providers have no
+# timeout_seconds setting (older files that still carry one load fine; the
+# value is ignored).
 providers:
   # Local OpenAI-compatible inference server (e.g. llama.cpp, vLLM, GPU scheduler)
   local-llm:
@@ -34,7 +38,6 @@ providers:
     priority_keys:
       foreground: "${LOCAL_LLM_FOREGROUND_KEY:-}"
       background: "${LOCAL_LLM_BACKGROUND_KEY:-}"
-    timeout_seconds: 180
     max_retries: 0
     allow_private_network: true
 
@@ -42,13 +45,11 @@ providers:
   openai:
     type: openai
     api_key: "${OPENAI_API_KEY:-}"
-    timeout_seconds: 120
     max_retries: 1
 
   anthropic:
     type: anthropic
     api_key: "${ANTHROPIC_API_KEY:-}"
-    timeout_seconds: 120
     max_retries: 1
 
 roles:

@@ -66,7 +66,6 @@ func TestRouterChatCompletionsParamsAndPriorityHeaders(t *testing.T) {
 					"foreground": "fg-secret",
 					"background": "bg-secret",
 				},
-				TimeoutSeconds: 10,
 			},
 		},
 		Roles: map[string]config.RoleConfig{
@@ -181,8 +180,8 @@ func TestRouterFallbackAndFailFastPolicy(t *testing.T) {
 
 	cfg := &config.Config{
 		Providers: map[string]config.ProviderConfig{
-			"p-primary":  {Type: "openai", BaseURL: primary.URL, APIKey: "k1", TimeoutSeconds: 5},
-			"p-fallback": {Type: "openai", BaseURL: fallback.URL, APIKey: "k2", TimeoutSeconds: 5},
+			"p-primary":  {Type: "openai", BaseURL: primary.URL, APIKey: "k1"},
+			"p-fallback": {Type: "openai", BaseURL: fallback.URL, APIKey: "k2"},
 		},
 		Roles: map[string]config.RoleConfig{
 			"fail-fast": {
@@ -266,7 +265,7 @@ func TestRouterAnthropicMessagesAndEmbeddings(t *testing.T) {
 
 	cfg := &config.Config{
 		Providers: map[string]config.ProviderConfig{
-			"local": {Type: "openai", BaseURL: upstream.URL, APIKey: "k", TimeoutSeconds: 5},
+			"local": {Type: "openai", BaseURL: upstream.URL, APIKey: "k"},
 		},
 		Roles: map[string]config.RoleConfig{
 			"frontier": {Provider: "local", Model: "upstream-chat"},
@@ -332,11 +331,11 @@ func TestRouterBaseURLNormalizationAndStreamHealthObserver(t *testing.T) {
 
 	cfg := &config.Config{
 		Providers: map[string]config.ProviderConfig{
-			"with-v1":    {Type: "openai", BaseURL: upstream.URL + "/v1", Keyless: true, TimeoutSeconds: 10},
-			"without-v1": {Type: "openai", BaseURL: upstream.URL + "/", Keyless: true, TimeoutSeconds: 10},
+			"with-v1":    {Type: "openai", BaseURL: upstream.URL + "/v1", Keyless: true},
+			"without-v1": {Type: "openai", BaseURL: upstream.URL + "/", Keyless: true},
 		},
 		Roles: map[string]config.RoleConfig{
-			"r-with-v1":    {Provider: "with-v1", Model: "m", TimeoutSeconds: 15},
+			"r-with-v1":    {Provider: "with-v1", Model: "m"},
 			"r-without-v1": {Provider: "without-v1", Model: "m"},
 		},
 	}
@@ -440,7 +439,7 @@ func TestRouterParamMapAndOverrides(t *testing.T) {
 
 	cfg := &config.Config{
 		Providers: map[string]config.ProviderConfig{
-			"local": {Type: "openai", BaseURL: upstream.URL, Keyless: true, TimeoutSeconds: 10},
+			"local": {Type: "openai", BaseURL: upstream.URL, Keyless: true},
 		},
 		Roles: map[string]config.RoleConfig{
 			"mapped": {

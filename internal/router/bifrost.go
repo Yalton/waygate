@@ -380,18 +380,24 @@ func extractModel(rawBody []byte) (string, error) {
 	return peek.Model, nil
 }
 
-func newBifrostContext(ctx context.Context, headers http.Header, timeoutSeconds int) (*schemas.BifrostContext, context.CancelFunc) {
-	var cancel context.CancelFunc = func() {}
-	reqCtx := WithRequestHeaders(ctx, headers)
-	if timeoutSeconds > 0 {
-		reqCtx, cancel = context.WithTimeout(reqCtx, time.Duration(timeoutSeconds)*time.Second)
-	}
+// newBifrostContext derives the upstream call context from the client's
+// request context. It carries no deadline of its own: Waygate never ends a
+// model call by itself. The call ends when the upstream finishes or fails, or
+// when the client disconnects (the request context is cancelled), or when the
+// returned cancel func runs after the response has been relayed.
+func newBifrostContext(ctx context.Context, headers http.Header) (*schemas.BifrostContext, context.CancelFunc) {
+	reqCtx, cancel := context.WithCancel(WithRequestHeaders(ctx, headers))
 	bctx := schemas.NewBifrostContext(reqCtx, schemas.NoDeadline)
 	bctx.SetValue(schemas.BifrostContextKeyPassthroughExtraParams, true)
 	return bctx, cancel
 }
 
-func (r *Router) observeStream(provider string, in chan *schemas.BifrostStreamChunk, cancel context.CancelFunc, release func()) chan *schemas.BifrostStreamChunk {
+// observeStream relays upstream chunks to the caller and records the
+// stream's outcome for health tracking. When the caller stops reading
+// (client disconnect, or the handler returned early), ctx is cancelled: the
+// relay stops forwarding, cancels the upstream call and drains what is left so
+// Bifrost's producer is never blocked.
+func (r *Router) observeStream(ctx context.Context, provider string, in chan *schemas.BifrostStreamChunk, cancel context.CancelFunc, release func()) chan *schemas.BifrostStreamChunk {
 	if in == nil {
 		cancel()
 		release()
@@ -407,7 +413,15 @@ func (r *Router) observeStream(provider string, in chan *schemas.BifrostStreamCh
 			if chunk != nil && chunk.BifrostError != nil && streamErr == nil {
 				streamErr = chunk.BifrostError
 			}
-			out <- chunk
+			select {
+			case out <- chunk:
+			case <-ctx.Done():
+				// The client is gone: end the upstream call and drain.
+				cancel()
+				for range in {
+				}
+				return
+			}
 		}
 		r.observe(provider, streamErr)
 	}()
@@ -422,11 +436,11 @@ func (r *Router) ChatCompletion(ctx context.Context, rawBody []byte, headers htt
 	if st == nil {
 		return nil, nil, errors.New("router is shut down")
 	}
-	req, roleName, roleCfg, err := prepareOpenAIChatRequest(ctx, st.cfg, rawBody)
+	req, roleName, _, err := prepareOpenAIChatRequest(ctx, st.cfg, rawBody)
 	if err != nil {
 		return nil, nil, err
 	}
-	bctx, cancel := newBifrostContext(ctx, headers, roleCfg.TimeoutSeconds)
+	bctx, cancel := newBifrostContext(ctx, headers)
 	defer cancel()
 	resp, bErr := st.client.ChatCompletionRequest(bctx, req)
 	r.observe(string(req.Provider), bErr)
@@ -447,12 +461,12 @@ func (r *Router) ChatCompletionStream(ctx context.Context, rawBody []byte, heade
 		release()
 		return nil, nil, errors.New("router is shut down")
 	}
-	req, _, roleCfg, err := prepareOpenAIChatRequest(ctx, st.cfg, rawBody)
+	req, _, _, err := prepareOpenAIChatRequest(ctx, st.cfg, rawBody)
 	if err != nil {
 		release()
 		return nil, nil, err
 	}
-	bctx, cancel := newBifrostContext(ctx, headers, roleCfg.TimeoutSeconds)
+	bctx, cancel := newBifrostContext(ctx, headers)
 	ch, bErr := st.client.ChatCompletionStreamRequest(bctx, req)
 	if bErr != nil {
 		cancel()
@@ -460,7 +474,7 @@ func (r *Router) ChatCompletionStream(ctx context.Context, rawBody []byte, heade
 		r.observe(string(req.Provider), bErr)
 		return nil, bErr, nil
 	}
-	return r.observeStream(string(req.Provider), ch, cancel, release), nil, nil
+	return r.observeStream(ctx, string(req.Provider), ch, cancel, release), nil, nil
 }
 
 func prepareOpenAIChatRequest(ctx context.Context, cfg *config.Config, rawBody []byte) (*schemas.BifrostChatRequest, string, config.RoleConfig, error) {
@@ -557,11 +571,11 @@ func (r *Router) Messages(ctx context.Context, rawBody []byte, headers http.Head
 	if st == nil {
 		return nil, nil, errors.New("router is shut down")
 	}
-	req, roleName, roleCfg, err := prepareAnthropicRequest(ctx, st.cfg, rawBody)
+	req, roleName, _, err := prepareAnthropicRequest(ctx, st.cfg, rawBody)
 	if err != nil {
 		return nil, nil, err
 	}
-	bctx, cancel := newBifrostContext(ctx, headers, roleCfg.TimeoutSeconds)
+	bctx, cancel := newBifrostContext(ctx, headers)
 	defer cancel()
 	resp, bErr := st.client.ChatCompletionRequest(bctx, req)
 	r.observe(string(req.Provider), bErr)
@@ -583,12 +597,12 @@ func (r *Router) MessagesStream(ctx context.Context, rawBody []byte, headers htt
 		release()
 		return nil, nil, errors.New("router is shut down")
 	}
-	req, _, roleCfg, err := prepareAnthropicRequest(ctx, st.cfg, rawBody)
+	req, _, _, err := prepareAnthropicRequest(ctx, st.cfg, rawBody)
 	if err != nil {
 		release()
 		return nil, nil, err
 	}
-	bctx, cancel := newBifrostContext(ctx, headers, roleCfg.TimeoutSeconds)
+	bctx, cancel := newBifrostContext(ctx, headers)
 	ch, bErr := st.client.ChatCompletionStreamRequest(bctx, req)
 	if bErr != nil {
 		cancel()
@@ -596,7 +610,7 @@ func (r *Router) MessagesStream(ctx context.Context, rawBody []byte, headers htt
 		r.observe(string(req.Provider), bErr)
 		return nil, bErr, nil
 	}
-	return r.observeStream(string(req.Provider), ch, cancel, release), nil, nil
+	return r.observeStream(ctx, string(req.Provider), ch, cancel, release), nil, nil
 }
 
 func prepareAnthropicRequest(ctx context.Context, cfg *config.Config, rawBody []byte) (*schemas.BifrostChatRequest, string, config.RoleConfig, error) {
@@ -664,7 +678,7 @@ func (r *Router) Embeddings(ctx context.Context, rawBody []byte, headers http.He
 		return nil, nil, fmt.Errorf("parse embedding request: %w", err)
 	}
 
-	bctx, cancel := newBifrostContext(ctx, headers, role.TimeoutSeconds)
+	bctx, cancel := newBifrostContext(ctx, headers)
 	defer cancel()
 	bifrostReq := embReq.ToBifrostEmbeddingRequest(bctx)
 	if bifrostReq == nil {
@@ -734,6 +748,15 @@ func (a *waygateAccount) GetKeysForProvider(ctx context.Context, providerKey sch
 	}, nil
 }
 
+// providerUnlimitedSeconds is about ten years: large enough that no model
+// call reaches it, small enough that Bifrost's seconds-to-Duration
+// conversion cannot overflow.
+const providerUnlimitedSeconds = 10 * 365 * 24 * 60 * 60
+
+// streamIdleTimeoutSeconds is how long Bifrost lets a stream go without a
+// chunk before closing it. A variable only so tests can shorten it.
+var streamIdleTimeoutSeconds = providerUnlimitedSeconds
+
 func (a *waygateAccount) GetConfigForProvider(providerKey schemas.ModelProvider) (*schemas.ProviderConfig, error) {
 	p, ok := a.cfg.Providers[string(providerKey)]
 	if !ok {
@@ -752,9 +775,13 @@ func (a *waygateAccount) GetConfigForProvider(providerKey schemas.ModelProvider)
 	if len(p.ExtraHeaders) > 0 {
 		netCfg.ExtraHeaders = p.ExtraHeaders
 	}
-	if p.TimeoutSeconds > 0 {
-		netCfg.DefaultRequestTimeoutInSeconds = p.TimeoutSeconds
-	}
+	// Waygate never ends a model call on its own (only the client or the
+	// upstream may). Bifrost treats 0 as "use the default" for both of these,
+	// so they are set to a value no real call reaches. The request timeout
+	// also bounds Bifrost's dial and DNS resolution; a dead host is still
+	// bounded by the operating system's TCP connect timeout.
+	netCfg.DefaultRequestTimeoutInSeconds = providerUnlimitedSeconds
+	netCfg.StreamIdleTimeoutInSeconds = streamIdleTimeoutSeconds
 	netCfg.MaxRetries = p.MaxRetries
 	netCfg.AllowPrivateNetwork = p.AllowPrivateNetworkEnabled()
 

@@ -69,7 +69,7 @@ func TestAdminAuthSplitLiveCRUDAndHotReload(t *testing.T) {
 			},
 		},
 		Providers: map[string]config.ProviderConfig{
-			"p1": {Type: "openai", BaseURL: llm1.URL, APIKey: "provider-secret-1", TimeoutSeconds: 5},
+			"p1": {Type: "openai", BaseURL: llm1.URL, APIKey: "provider-secret-1"},
 		},
 		Roles: map[string]config.RoleConfig{
 			"fast": {Provider: "p1", Model: "m1"},

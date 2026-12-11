@@ -43,7 +43,7 @@ func TestHTTPServerHealthAuthModelsAndRouting(t *testing.T) {
 			},
 		},
 		Providers: map[string]config.ProviderConfig{
-			"local": {Type: "openai", BaseURL: upstream.URL, APIKey: "k", TimeoutSeconds: 5},
+			"local": {Type: "openai", BaseURL: upstream.URL, APIKey: "k"},
 		},
 		Roles: map[string]config.RoleConfig{
 			"local-fast": {Provider: "local", Model: "upstream-m"},
@@ -145,7 +145,7 @@ func TestHTTPServerStreamingChatCompletions(t *testing.T) {
 
 	cfg := &config.Config{
 		Providers: map[string]config.ProviderConfig{
-			"local": {Type: "openai", BaseURL: upstream.URL, APIKey: "k", TimeoutSeconds: 5},
+			"local": {Type: "openai", BaseURL: upstream.URL, APIKey: "k"},
 		},
 		Roles: map[string]config.RoleConfig{
 			"local-fast": {Provider: "local", Model: "upstream-m"},
@@ -210,14 +210,14 @@ func TestHTTPServerMCPEndpointAndCatalog(t *testing.T) {
 			},
 		},
 		Providers: map[string]config.ProviderConfig{
-			"local": {Type: "openai", BaseURL: "http://127.0.0.1:1", APIKey: "k", TimeoutSeconds: 5},
+			"local": {Type: "openai", BaseURL: "http://127.0.0.1:1", APIKey: "k"},
 		},
 		Roles: map[string]config.RoleConfig{
 			"local-fast": {Provider: "local", Model: "m"},
 		},
 		MCP: config.MCPConfig{
 			Servers: map[string]config.MCPServerConfig{
-				"demo": {Transport: "http", URL: mcpUpstream.URL, Description: "demo mcp", TimeoutSeconds: 5},
+				"demo": {Transport: "http", URL: mcpUpstream.URL, Description: "demo mcp"},
 			},
 		},
 	}
@@ -280,7 +280,7 @@ func TestModelsEndpointPublishesRoleLimits(t *testing.T) {
 			},
 		},
 		Providers: map[string]config.ProviderConfig{
-			"local": {Type: "openai", BaseURL: "http://127.0.0.1:1", Keyless: true, TimeoutSeconds: 5},
+			"local": {Type: "openai", BaseURL: "http://127.0.0.1:1", Keyless: true},
 		},
 		Roles: map[string]config.RoleConfig{
 			"deep": {
