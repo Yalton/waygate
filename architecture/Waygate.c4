@@ -31,12 +31,12 @@ model {
     router = component 'Router' {
       summary 'Role-based model routing on Bifrost: maps role names to provider/model targets with fallbacks, per-role default params and priority-header key selection, …'
       description 'Role-based model routing on Bifrost: maps role names to provider/model targets with fallbacks, per-role default params and priority-header key selection, and reloads live when providers or roles change.'
-      technology '1 files, 20 symbols'
+      technology '2 files, 27 symbols'
     }
     server = component 'Server' {
       summary 'HTTP surface: /v1 model endpoints, /mcp, the catalog, health and readiness, the admin CRUD API and UI login.'
       description 'HTTP surface: /v1 model endpoints, /mcp, the catalog, health and readiness, the admin CRUD API and UI login. Authenticates virtual keys and the admin token. Routes are listed in SPEC.md section 3.'
-      technology '2 files, 7 symbols'
+      technology '3 files, 7 symbols'
     }
     state = component 'State' {
       summary 'Persistent JSON overlay of runtime edits (MCP servers, roles, providers) on top of the YAML seed config.'
@@ -72,7 +72,7 @@ model {
     description 'imports (2)'
   }
   Waygate.server -[uses]-> Waygate.router {
-    description 'imports (1)'
+    description 'imports (2)'
   }
   Waygate.server -[uses]-> Waygate.state {
     description 'imports (1)'
@@ -126,7 +126,7 @@ views {
   view slice_2 {
     title 'Waygate — L4 Components (2/3)'
     description 'Waygate, Router, State and their direct dependencies'
-    include Waygate.waygate, Waygate.router, Waygate.state, Waygate.config, Waygate.server
+    include Waygate.waygate, Waygate.router, Waygate.state, Waygate.server, Waygate.config
     autoLayout TopBottom
   }
 

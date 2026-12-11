@@ -96,4 +96,17 @@ plus optional `ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN` exports to route mod
 | `GET /ui` | none to view, admin token to edit | Control panel |
 | `GET /healthz`, `GET /readyz` | none | Liveness and readiness |
 
+Every response carries an `X-Request-Id` header. Waygate keeps a caller-supplied `X-Request-Id` (up to 128 printable characters) and otherwise makes one; a caller-supplied ID is not checked for uniqueness, so treat it as a correlation hint, not proof of origin. When a model call ends, Waygate writes one log line to stderr with that ID, the endpoint, role, the provider and model that served the call (`fallback=true` when a fallback target answered), whether it streamed, the duration, time to first token, token counts and how it ended:
+
+- `done`: the call completed (for a stream, the model sent its finish reason).
+- `client_cancel`: the client disconnected first.
+- `deadline`: the caller's own context deadline expired; Waygate sets none.
+- `upstream_error`: the provider failed, including connection and upstream timeouts.
+
+A call whose upstream never answers writes no line until it does (see the client-disconnect note above). Example:
+
+```
+level=INFO msg="model call" request_id=e2e-trace-42 endpoint=chat role=deep provider=up model=m stream=false fallback=false duration_ms=54 end=done prompt_tokens=5 completion_tokens=1
+```
+
 See [SPEC.md](SPEC.md) for the design and [ARCHITECTURE.md](ARCHITECTURE.md) for the module map.
