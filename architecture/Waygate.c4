@@ -16,7 +16,7 @@ model {
     config = component 'Config' {
       summary 'YAML config schema, ${VAR} and ${VAR:-default} interpolation, defaults, validation, secret redaction, and per-provider/MCP env expansion.'
       description 'YAML config schema, ${VAR} and ${VAR:-default} interpolation, defaults, validation, secret redaction, and per-provider/MCP env expansion. Every other package takes its settings from these types.'
-      technology '1 files, 29 symbols'
+      technology '2 files, 31 symbols'
     }
     health = component 'Health' {
       summary 'Rolling per-upstream success windows for model providers and MCP servers, optional /healthz probes, and deduplicated FIRING/RESOLVED webhooks (generic, ntfy, opmodel).'

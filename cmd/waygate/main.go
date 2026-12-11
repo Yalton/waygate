@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -133,6 +134,12 @@ func runServe(args []string) error {
 	seedCfg, err := config.Load(*configPath)
 	if err != nil {
 		return err
+	}
+	if fields, err := config.ReadableConfigWithPlainSecrets(*configPath); err != nil {
+		log.Printf("warning: could not check %s for plain-text secrets: %v", *configPath, err)
+	} else if len(fields) > 0 {
+		log.Printf("warning: %s is readable by other users and holds plain-text secrets in %s; move them to the environment (.env) as ${VAR} references or make the file private",
+			*configPath, strings.Join(fields, ", "))
 	}
 	if *listenOverride != "" {
 		seedCfg.Server.Listen = *listenOverride
