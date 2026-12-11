@@ -392,13 +392,14 @@ func newBifrostContext(ctx context.Context, headers http.Header) (*schemas.Bifro
 	return bctx, cancel
 }
 
-// observeStream relays upstream chunks to the caller and records the
-// stream's outcome for health tracking. When the caller stops reading
-// (client disconnect, or the handler returned early), ctx is cancelled: the
-// relay stops forwarding, cancels the upstream call and drains what is left so
-// Bifrost's producer is never blocked.
-func (r *Router) observeStream(ctx context.Context, provider string, in chan *schemas.BifrostStreamChunk, cancel context.CancelFunc, release func()) chan *schemas.BifrostStreamChunk {
+// observeStream relays upstream chunks to the caller, records the stream's
+// outcome for health tracking and writes its call log line. When the caller
+// stops reading (client disconnect, or the handler returned early), clientCtx
+// is cancelled: the relay stops forwarding, cancels the upstream call and
+// drains what is left so Bifrost's producer is never blocked.
+func (r *Router) observeStream(clientCtx context.Context, bctx *schemas.BifrostContext, lg *callLog, provider string, in chan *schemas.BifrostStreamChunk, cancel context.CancelFunc, release func()) chan *schemas.BifrostStreamChunk {
 	if in == nil {
+		lg.finish(clientCtx, bctx, nil, nil)
 		cancel()
 		release()
 		return nil
@@ -413,19 +414,33 @@ func (r *Router) observeStream(ctx context.Context, provider string, in chan *sc
 			if chunk != nil && chunk.BifrostError != nil && streamErr == nil {
 				streamErr = chunk.BifrostError
 			}
+			lg.chunk(clientCtx, bctx, chunk)
 			select {
 			case out <- chunk:
-			case <-ctx.Done():
+			case <-clientCtx.Done():
 				// The client is gone: end the upstream call and drain.
+				lg.finish(clientCtx, bctx, streamErr, nil)
 				cancel()
 				for range in {
 				}
 				return
 			}
 		}
+		if streamErr == nil {
+			lg.finishStream(clientCtx, bctx)
+		} else {
+			lg.finish(clientCtx, bctx, streamErr, nil)
+		}
 		r.observe(provider, streamErr)
 	}()
 	return out
+}
+
+func chatUsage(resp *schemas.BifrostChatResponse) *schemas.BifrostLLMUsage {
+	if resp == nil {
+		return nil
+	}
+	return resp.Usage
 }
 
 // ChatCompletion executes a non-streaming OpenAI /v1/chat/completions request
@@ -442,7 +457,12 @@ func (r *Router) ChatCompletion(ctx context.Context, rawBody []byte, headers htt
 	}
 	bctx, cancel := newBifrostContext(ctx, headers)
 	defer cancel()
+	lg := startCall(ctx, "chat", roleName, req.Provider, req.Model, false)
 	resp, bErr := st.client.ChatCompletionRequest(bctx, req)
+	if resp != nil {
+		lg.served(resp.ExtraFields.RoutingInfo)
+	}
+	lg.finish(ctx, bctx, bErr, chatUsage(resp))
 	r.observe(string(req.Provider), bErr)
 	if bErr != nil {
 		return nil, bErr, nil
@@ -461,20 +481,22 @@ func (r *Router) ChatCompletionStream(ctx context.Context, rawBody []byte, heade
 		release()
 		return nil, nil, errors.New("router is shut down")
 	}
-	req, _, _, err := prepareOpenAIChatRequest(ctx, st.cfg, rawBody)
+	req, roleName, _, err := prepareOpenAIChatRequest(ctx, st.cfg, rawBody)
 	if err != nil {
 		release()
 		return nil, nil, err
 	}
 	bctx, cancel := newBifrostContext(ctx, headers)
+	lg := startCall(ctx, "chat", roleName, req.Provider, req.Model, true)
 	ch, bErr := st.client.ChatCompletionStreamRequest(bctx, req)
 	if bErr != nil {
+		lg.finish(ctx, bctx, bErr, nil)
 		cancel()
 		release()
 		r.observe(string(req.Provider), bErr)
 		return nil, bErr, nil
 	}
-	return r.observeStream(ctx, string(req.Provider), ch, cancel, release), nil, nil
+	return r.observeStream(ctx, bctx, lg, string(req.Provider), ch, cancel, release), nil, nil
 }
 
 func prepareOpenAIChatRequest(ctx context.Context, cfg *config.Config, rawBody []byte) (*schemas.BifrostChatRequest, string, config.RoleConfig, error) {
@@ -577,7 +599,12 @@ func (r *Router) Messages(ctx context.Context, rawBody []byte, headers http.Head
 	}
 	bctx, cancel := newBifrostContext(ctx, headers)
 	defer cancel()
+	lg := startCall(ctx, "messages", roleName, req.Provider, req.Model, false)
 	resp, bErr := st.client.ChatCompletionRequest(bctx, req)
+	if resp != nil {
+		lg.served(resp.ExtraFields.RoutingInfo)
+	}
+	lg.finish(ctx, bctx, bErr, chatUsage(resp))
 	r.observe(string(req.Provider), bErr)
 	if bErr != nil {
 		return nil, bErr, nil
@@ -597,20 +624,22 @@ func (r *Router) MessagesStream(ctx context.Context, rawBody []byte, headers htt
 		release()
 		return nil, nil, errors.New("router is shut down")
 	}
-	req, _, _, err := prepareAnthropicRequest(ctx, st.cfg, rawBody)
+	req, roleName, _, err := prepareAnthropicRequest(ctx, st.cfg, rawBody)
 	if err != nil {
 		release()
 		return nil, nil, err
 	}
 	bctx, cancel := newBifrostContext(ctx, headers)
+	lg := startCall(ctx, "messages", roleName, req.Provider, req.Model, true)
 	ch, bErr := st.client.ChatCompletionStreamRequest(bctx, req)
 	if bErr != nil {
+		lg.finish(ctx, bctx, bErr, nil)
 		cancel()
 		release()
 		r.observe(string(req.Provider), bErr)
 		return nil, bErr, nil
 	}
-	return r.observeStream(ctx, string(req.Provider), ch, cancel, release), nil, nil
+	return r.observeStream(ctx, bctx, lg, string(req.Provider), ch, cancel, release), nil, nil
 }
 
 func prepareAnthropicRequest(ctx context.Context, cfg *config.Config, rawBody []byte) (*schemas.BifrostChatRequest, string, config.RoleConfig, error) {
@@ -688,7 +717,14 @@ func (r *Router) Embeddings(ctx context.Context, rawBody []byte, headers http.He
 	bifrostReq.Model = role.Model
 	bifrostReq.Fallbacks = buildFallbacks(role)
 
+	lg := startCall(ctx, "embeddings", roleName, bifrostReq.Provider, bifrostReq.Model, false)
 	resp, bErr := st.client.EmbeddingRequest(bctx, bifrostReq)
+	var embUsage *schemas.BifrostLLMUsage
+	if resp != nil {
+		embUsage = resp.Usage
+		lg.served(resp.ExtraFields.RoutingInfo)
+	}
+	lg.finish(ctx, bctx, bErr, embUsage)
 	r.observe(string(bifrostReq.Provider), bErr)
 	if bErr != nil {
 		return nil, bErr, nil

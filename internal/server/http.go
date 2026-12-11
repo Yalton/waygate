@@ -72,7 +72,7 @@ func New(r *router.Router, opts ...Option) *Server {
 
 // Handler returns the root http.Handler for the server.
 func (s *Server) Handler() http.Handler {
-	return s.mux
+	return withRequestID(s.mux)
 }
 
 func (s *Server) registerRoutes() {
