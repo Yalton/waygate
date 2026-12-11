@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -410,12 +411,32 @@ func (s *Switchboard) rpcToolsCall(ctx context.Context, req JSONRPCRequest, vk *
 		return marshalRPCError(req.ID, -32602, fmt.Sprintf("unknown mcp namespace %q", ns))
 	}
 	// Resolve sanitized tool names back to the exact upstream name if cached.
+	// An exact upstream name wins; a sanitized name ("a_b") that two upstream
+	// tools share ("a.b" and "a_b") is refused rather than guessed. Because an
+	// allowed_tools entry cannot tell such tools apart, a key with a tool list
+	// may call them only if it is granted the whole namespace.
 	if nsTools, err := s.fetchToolsForNamespace(ctx, ns, false); err == nil {
+		exact := false
+		var shared []string
 		for _, t := range nsTools {
-			if t.Name == localName || PrefixName(ns, t.Name) == params.Name {
-				localName = t.Name
-				break
+			if t.Name == localName {
+				exact = true
 			}
+			if PrefixName(ns, t.Name) == PrefixName(ns, localName) {
+				shared = append(shared, t.Name)
+			}
+		}
+		if !exact {
+			switch len(shared) {
+			case 0:
+			case 1:
+				localName = shared[0]
+			default:
+				return marshalRPCError(req.ID, -32602, fmt.Sprintf("tool name %q matches several upstream tools (%s); call it by its exact upstream name", params.Name, strings.Join(shared, ", ")))
+			}
+		}
+		if len(shared) > 1 && !WholeNamespaceAllowed(vk, ns) {
+			return marshalRPCError(req.ID, -32003, fmt.Sprintf("tool %q shares its name with another upstream tool, so allowed_tools cannot grant it; grant %s__* instead", PrefixName(ns, localName), ns))
 		}
 	}
 	if !ToolAllowed(vk, ns, localName) {

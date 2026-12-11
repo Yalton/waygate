@@ -7,26 +7,32 @@ import (
 
 func TestVirtualKeyAllowsTool(t *testing.T) {
 	k := VirtualKey{AllowedTools: []string{"vapula__submit_job", "docs__*"}}
-	cases := map[string]bool{
-		"vapula__submit_job": true,
-		"vapula__stop_job":   false,
-		"docs__anything":     true,
-		"docsx__anything":    false,
+	cases := []struct {
+		ns, tool string
+		want     bool
+	}{
+		{"vapula", "submit_job", true},
+		{"vapula", "stop_job", false},
+		{"docs", "anything", true},
+		{"docsx", "anything", false},
+		// "docs__*" must not reach a namespace "docs_" whose joined
+		// name "docs___x" starts with "docs__".
+		{"docs_", "x", false},
 	}
-	for name, want := range cases {
-		if got := k.AllowsTool(name); got != want {
-			t.Errorf("AllowsTool(%q) = %v, want %v", name, got, want)
+	for _, c := range cases {
+		if got := k.AllowsTool(c.ns, c.tool); got != c.want {
+			t.Errorf("AllowsTool(%q, %q) = %v, want %v", c.ns, c.tool, got, c.want)
 		}
 	}
 	if !k.AllowsWholeNamespace("docs") || k.AllowsWholeNamespace("vapula") {
 		t.Errorf("AllowsWholeNamespace: docs should be whole, vapula should not")
 	}
 	open := VirtualKey{}
-	if !open.AllowsTool("x__y") || !open.AllowsWholeNamespace("x") {
+	if !open.AllowsTool("x", "y") || !open.AllowsWholeNamespace("x") {
 		t.Errorf("a key without allowed_tools must allow every tool")
 	}
 	star := VirtualKey{AllowedTools: []string{"*"}}
-	if !star.AllowsTool("x__y") || !star.AllowsWholeNamespace("x") {
+	if !star.AllowsTool("x", "y") || !star.AllowsWholeNamespace("x") {
 		t.Errorf(`"*" must allow every tool`)
 	}
 }

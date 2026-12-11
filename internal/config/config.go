@@ -77,18 +77,21 @@ func (k VirtualKey) AllowsNamespace(namespace string) bool {
 	return false
 }
 
-// AllowsTool reports whether this virtual key may call the tool with the
-// client-facing name fullName ("<namespace>__<tool>"). It does not check
+// AllowsTool reports whether this virtual key may call tool in namespace,
+// where tool is the client-facing tool name (dots replaced by "_"). Each
+// allowed_tools entry is split at its first "__" and compared field by field,
+// so "a__*" never matches a namespace "a_". It does not check
 // AllowedNamespaces; callers check both.
-func (k VirtualKey) AllowsTool(fullName string) bool {
+func (k VirtualKey) AllowsTool(namespace, tool string) bool {
 	if len(k.AllowedTools) == 0 {
 		return true
 	}
-	for _, t := range k.AllowedTools {
-		if t == "*" || t == fullName {
+	for _, entry := range k.AllowedTools {
+		if entry == "*" {
 			return true
 		}
-		if ns, ok := strings.CutSuffix(t, "__*"); ok && strings.HasPrefix(fullName, ns+"__") {
+		ns, t, ok := strings.Cut(entry, "__")
+		if ok && ns == namespace && (t == "*" || t == tool) {
 			return true
 		}
 	}

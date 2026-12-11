@@ -64,7 +64,7 @@ func ToolAllowed(vk *config.VirtualKey, namespace, localName string) bool {
 	if vk == nil {
 		return true
 	}
-	return vk.AllowsNamespace(namespace) && vk.AllowsTool(PrefixName(namespace, localName))
+	return vk.AllowsNamespace(namespace) && vk.AllowsTool(namespace, strings.ReplaceAll(localName, ".", "_"))
 }
 
 // WholeNamespaceAllowed checks whether vk (nil = open mode) may use everything

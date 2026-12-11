@@ -33,7 +33,7 @@ func newToolAllowlistUpstream(t *testing.T, calls *atomic.Int32) *httptest.Serve
 			result = map[string]any{"protocolVersion": mcpProtocolVersion, "capabilities": map[string]any{}}
 		case "tools/list":
 			result = map[string]any{"tools": []map[string]any{
-				{"name": "submit_job"}, {"name": "job_status"}, {"name": "stop_job"}, {"name": "jobs.purge"},
+				{"name": "submit_job"}, {"name": "job_status"}, {"name": "stop_job"}, {"name": "jobs.purge"}, {"name": "a.b"}, {"name": "a_b"},
 			}}
 		case "tools/call":
 			calls.Add(1)
@@ -110,8 +110,8 @@ func TestToolAllowlistLimitsListCallAndCatalog(t *testing.T) {
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("tools/list = %v, want %v", got, want)
 	}
-	if all := listedTools(t, sb, nil); len(all) != 4 {
-		t.Fatalf("unscoped tools/list = %v, want all 4 tools", all)
+	if all := listedTools(t, sb, nil); len(all) != 6 {
+		t.Fatalf("unscoped tools/list = %v, want all 6 tools", all)
 	}
 
 	// Allowed tools reach the upstream, including the legacy dotted form and
@@ -155,10 +155,57 @@ func TestToolAllowlistLimitsListCallAndCatalog(t *testing.T) {
 
 	// "vapula__*" opens the whole namespace again, resources included.
 	wide := &config.VirtualKey{Name: "wide", AllowedTools: []string{"vapula__*"}}
-	if got := listedTools(t, sb, wide); len(got) != 4 {
-		t.Fatalf("vapula__* tools/list = %v, want 4", got)
+	if got := listedTools(t, sb, wide); len(got) != 6 {
+		t.Fatalf("vapula__* tools/list = %v, want 6", got)
 	}
 	if res := rpc(t, sb, wide, "resources/read", `{"uri":"waygate://vapula/file:///queue"}`); res.Error != nil {
 		t.Fatalf("vapula__* resources/read: %+v", res.Error)
+	}
+}
+
+// Review findings on waygate-dza: "a__*" must not reach a namespace "a_",
+// and a sanitized name two upstream tools share is refused, not guessed.
+func TestToolAllowlistNamespacePrefixAndCollisions(t *testing.T) {
+	var calls atomic.Int32
+	up := newToolAllowlistUpstream(t, &calls)
+	sb := NewSwitchboard(config.MCPConfig{
+		ToolCacheTTL: time.Minute,
+		Servers: map[string]config.MCPServerConfig{
+			"a":  {Transport: "http", URL: up.URL, TimeoutSeconds: 5},
+			"a_": {Transport: "http", URL: up.URL, TimeoutSeconds: 5},
+		},
+	})
+	defer sb.Close()
+
+	key := &config.VirtualKey{Name: "a-only", AllowedTools: []string{"a__*"}}
+	for _, name := range listedTools(t, sb, key) {
+		if strings.HasPrefix(name, "a___") {
+			t.Fatalf("tools/list shows %s from namespace a_ to a key with only a__*", name)
+		}
+	}
+	if resp := rpc(t, sb, key, "tools/call", `{"name":"a_.submit_job"}`); resp.Error == nil || resp.Error.Code != -32003 {
+		t.Fatalf("a_.submit_job reached namespace a_ with only a__*: %+v", resp)
+	}
+	// "a___submit_job" splits at the first "__" into namespace "a" (allowed)
+	// and tool "_submit_job"; it must not be routed to namespace "a_".
+	if cat := sb.Catalog(context.Background(), key, false); len(cat) != 2 || cat[1].Namespace != "a_" || cat[1].ToolCount != 0 {
+		t.Fatalf("catalog for a__* = %+v, want no tools in a_", cat)
+	}
+
+	// "a__a_b" is the client name of both upstream tools "a.b" and "a_b".
+	// An exact upstream name wins; a key with a tool list cannot be granted
+	// either, since its entry could not tell them apart.
+	open := &config.VirtualKey{Name: "open"}
+	if resp := rpc(t, sb, open, "tools/call", `{"name":"a__a_b"}`); resp.Error != nil || !strings.Contains(string(resp.Result), "called:a_b") {
+		t.Fatalf("exact a_b: got %+v", resp)
+	}
+	if resp := rpc(t, sb, open, "tools/call", `{"name":"a.a.b"}`); resp.Error != nil || !strings.Contains(string(resp.Result), "called:a.b") {
+		t.Fatalf("exact a.b: got %+v", resp)
+	}
+	narrow := &config.VirtualKey{Name: "narrow", AllowedTools: []string{"a__a_b"}}
+	for _, name := range []string{"a__a_b", "a.a.b"} {
+		if resp := rpc(t, sb, narrow, "tools/call", fmt.Sprintf(`{"name":%q}`, name)); resp.Error == nil || resp.Error.Code != -32003 {
+			t.Fatalf("%s with a colliding tool list entry: want -32003, got %+v", name, resp)
+		}
 	}
 }
