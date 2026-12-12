@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -135,7 +134,7 @@ func (s *Server) authenticate(r *http.Request) (*config.VirtualKey, bool) {
 	}
 	tokenBytes := []byte(token)
 	for i := range keys {
-		if subtle.ConstantTimeCompare(tokenBytes, []byte(keys[i].Key)) == 1 {
+		if keys[i].Matches(tokenBytes) {
 			return &keys[i], true
 		}
 	}

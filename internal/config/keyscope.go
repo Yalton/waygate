@@ -76,7 +76,16 @@ type KeyView struct {
 	// Overridden lists the fields changed at runtime (state file) rather
 	// than taken from waygate.yaml.
 	Overridden []string `json:"overridden"`
+	// Source says where the key is defined: KeySourceConfig (waygate.yaml)
+	// or KeySourceRuntime (created through the admin API; can be deleted).
+	Source string `json:"source"`
 }
+
+// Where a virtual key is defined.
+const (
+	KeySourceConfig  = "waygate.yaml"
+	KeySourceRuntime = "runtime"
+)
 
 // ViewKey builds the secret-free view of vk. override is the runtime scope
 // applied to it, if any.
@@ -87,6 +96,7 @@ func ViewKey(vk VirtualKey, override KeyScope) KeyView {
 		AllowedNamespaces: nonNil(vk.AllowedNamespaces),
 		AllowedTools:      nonNil(vk.AllowedTools),
 		Overridden:        []string{},
+		Source:            KeySourceConfig,
 	}
 	if override.AllowedNamespaces != nil {
 		v.Overridden = append(v.Overridden, "allowed_namespaces")

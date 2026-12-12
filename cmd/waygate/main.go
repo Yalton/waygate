@@ -51,7 +51,7 @@ func main() {
 			log.Fatalf("waygate provider: %v", err)
 		}
 	case "key":
-		if err := cli.RunKeyCommand(os.Args[2:], os.Stdout); err != nil {
+		if err := cli.RunKeyCommand(os.Args[2:], os.Stdin, os.Stdout); err != nil {
 			log.Fatalf("waygate key: %v", err)
 		}
 	case "config":
@@ -74,7 +74,7 @@ Usage:
   waygate mcp <list|add|remove|test> [flags]
   waygate role <list|set|remove> [flags]
   waygate provider <list|set|remove> [flags]
-  waygate key <list|show|grant|revoke|set|reset> [flags]
+  waygate key <list|show|create|delete|grant|revoke|set|reset|hash> [flags]
   waygate config export [--config F] [--state-file F] [--out F] [--check] [--json]
 
 Flags (serve):

@@ -52,7 +52,7 @@ Tokens for other MCP upstreams go in `mcp-secrets.env` the same way: one `NAME=v
 
 ## Change what a key can reach
 
-Keys and their secrets live in `waygate.yaml`. Which MCP namespaces and tools a key may reach can change at runtime, persists in the state file and needs no restart. In `/ui` the **Virtual Keys** panel shows each key's scope (never its secret); **Edit** picks namespaces and tools and **Reset** returns a key to `waygate.yaml`. From a terminal:
+A key is defined in `waygate.yaml` or created at runtime. Which MCP namespaces and tools a key may reach can change at runtime, persists in the state file and needs no restart. In `/ui` the **Virtual Keys** panel shows each key's scope (never its secret); **Edit** picks namespaces and tools and **Reset** discards the runtime change. From a terminal:
 
 ```bash
 waygate key list
@@ -63,6 +63,20 @@ waygate key reset paperclip                # back to waygate.yaml
 ```
 
 Add `--json` for machine-readable output. Errors exit 1.
+
+### Create a key
+
+**New Key** in `/ui`, or from a terminal:
+
+```bash
+waygate key create picker --roles none --namespaces opmodel \
+  --tools opmodel__work_items --secret-file ~/.config/picker/waygate.key
+waygate key delete picker                  # only keys created this way
+```
+
+The secret is shown once (in the dialog, or written to the `--secret-file`, which must not exist yet and is created mode 0600; without the flag it is printed). Waygate stores only its SHA-256 in the state file, so a lost secret means a new key. `--roles none` gives the key MCP tools only. The key works at once, with no restart, and `waygate config export` writes it as `key_sha256`.
+
+A key in `waygate.yaml` can be stored the same way: put `key_sha256: <hex>` in place of `key:`. `printf %s "$SECRET" | waygate key hash` prints the hash. Each key has exactly one of `key` and `key_sha256`; existing `key: ${VAR}` keys keep working.
 
 ## Keep the repository config in step
 

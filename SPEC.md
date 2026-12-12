@@ -32,7 +32,7 @@ Provide a single network switchboard for agentic engineering and automation ecos
 
 ## 3. HTTP API (as built)
 
-Every route the server registers, written exactly as it appears in `internal/server/http.go` and `internal/server/admin.go`. "Client key" means a virtual key from `auth.virtual_keys`, sent as `Authorization: Bearer <key>`. "Admin" means `WAYGATE_ADMIN_TOKEN` as a bearer token or the session cookie set by `POST /ui/login`; client keys get 403 on admin routes, and admin routes return 503 when no admin token is configured. Errors are JSON: `{"error": {"type": "...", "message": "..."}}` (OpenAI style) everywhere except `POST /v1/messages`, which returns the Anthropic error shape.
+Every route the server registers, written exactly as it appears in `internal/server/http.go` and `internal/server/admin.go`. "Client key" means a virtual key, from `auth.virtual_keys` or created through `POST /api/v1/admin/keys`, sent as `Authorization: Bearer <key>`. A key in waygate.yaml has exactly one of `key` (the secret, usually `${VAR}`) and `key_sha256` (64 lowercase hex digits of its SHA-256); a key created at runtime is stored only as its SHA-256 in the state file. "Admin" means `WAYGATE_ADMIN_TOKEN` as a bearer token or the session cookie set by `POST /ui/login`; client keys get 403 on admin routes, and admin routes return 503 when no admin token is configured. Errors are JSON: `{"error": {"type": "...", "message": "..."}}` (OpenAI style) everywhere except `POST /v1/messages`, which returns the Anthropic error shape.
 
 ### Health and UI
 
@@ -85,7 +85,9 @@ On shutdown (SIGTERM) Waygate gives in-flight calls 10 s, then cancels them and 
 | `GET /api/v1/admin/providers/{provider}` | Read one provider |
 | `PUT /api/v1/admin/providers/{provider}` | Create or replace a provider |
 | `DELETE /api/v1/admin/providers/{provider}` | Remove a provider |
-| `GET /api/v1/admin/keys` | List virtual keys: name, roles, namespaces, tools, and which fields were changed at runtime. Never returns key secrets |
+| `GET /api/v1/admin/keys` | List virtual keys: name, roles, namespaces, tools, `source` (`waygate.yaml` or `runtime`), and which fields were changed at runtime. Never returns key secrets or hashes |
+| `POST /api/v1/admin/keys` | Create a key: `{"name", "allowed_roles", "allowed_namespaces", "allowed_tools"?}`. Roles and namespaces are required (`["none"]` gives no model access; `["*"]` all). Returns 201 `{"key", "secret"}` with `Cache-Control: no-store`; the secret is never returned again. 409 when the name exists. The key works at once and survives restarts |
+| `DELETE /api/v1/admin/keys/{name}` | Delete a key created through `POST`; 409 for a waygate.yaml key |
 | `GET /api/v1/admin/keys/{name}` | Read one virtual key (no secret) |
-| `PUT /api/v1/admin/keys/{name}` | Change only `allowed_namespaces` and/or `allowed_tools` of a key defined in waygate.yaml; omitted fields keep their value. An empty list is refused (it would mean "allow all"; send `["*"]`), and a newly added namespace must be a configured MCP server |
-| `DELETE /api/v1/admin/keys/{name}/override` | Drop the key's runtime scope; waygate.yaml applies again |
+| `PUT /api/v1/admin/keys/{name}` | Change only `allowed_namespaces` and/or `allowed_tools` of a key; omitted fields keep their value. An empty list is refused (it would mean "allow all"; send `["*"]`), and a newly added namespace must be a configured MCP server |
+| `DELETE /api/v1/admin/keys/{name}/override` | Drop the key's runtime scope change; the scope it was defined or created with applies again |

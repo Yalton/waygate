@@ -8,17 +8,23 @@ import (
 	"github.com/waygate-ai/waygate/internal/config"
 )
 
-// ErrUnknownKey reports a key name that waygate.yaml does not define.
+// ErrUnknownKey reports a key name that neither waygate.yaml nor the state
+// file defines.
 var ErrUnknownKey = errors.New("unknown virtual key")
 
-// KeyViews returns the secret-free view of every virtual key, in seed order.
+// KeyViews returns the secret-free view of every virtual key: waygate.yaml
+// keys in file order, then runtime keys by name.
 func (s *Store) KeyViews() []config.KeyView {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	eff := s.buildEffectiveLocked(s.overlay)
 	out := make([]config.KeyView, 0, len(eff.Auth.VirtualKeys))
 	for _, vk := range eff.Auth.VirtualKeys {
-		out = append(out, config.ViewKey(vk, s.overlay.KeyScopes[vk.Name]))
+		v := config.ViewKey(vk, s.overlay.KeyScopes[vk.Name])
+		if s.isRuntimeKeyLocked(vk.Name) {
+			v.Source = config.KeySourceRuntime
+		}
+		out = append(out, v)
 	}
 	return out
 }
@@ -34,8 +40,8 @@ func (s *Store) KeyView(name string) (config.KeyView, error) {
 }
 
 // PutKeyScope changes the namespace and tool scope of a virtual key defined
-// in waygate.yaml. Fields left nil in patch keep their current value. A
-// namespace added to allowed_namespaces must be a configured MCP server, to
+// in waygate.yaml or created at runtime. Fields left nil in patch keep their
+// current value. A namespace added to allowed_namespaces must be a configured MCP server, to
 // catch typos. The change is validated, persisted and returned as the new
 // effective config.
 func (s *Store) PutKeyScope(name string, patch config.KeyScope) (*config.Config, error) {
@@ -50,7 +56,7 @@ func (s *Store) PutKeyScope(name string, patch config.KeyScope) (*config.Config,
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	current, ok := s.seedKeyLocked(name)
+	current, ok := s.keyLocked(name)
 	if !ok {
 		return nil, fmt.Errorf("%w %q", ErrUnknownKey, name)
 	}
@@ -72,18 +78,28 @@ func (s *Store) PutKeyScope(name string, patch config.KeyScope) (*config.Config,
 	return s.commitLocked(next)
 }
 
-// ResetKeyScope drops the runtime override of a key, so the scope in
-// waygate.yaml applies again.
+// ResetKeyScope drops the runtime override of a key, so the scope it was
+// defined with (in waygate.yaml, or when it was created) applies again.
 func (s *Store) ResetKeyScope(name string) (*config.Config, error) {
 	name = strings.TrimSpace(name)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.seedKeyLocked(name); !ok {
+	if _, ok := s.keyLocked(name); !ok {
 		return nil, fmt.Errorf("%w %q", ErrUnknownKey, name)
 	}
 	next := s.overlay.clone()
 	delete(next.KeyScopes, name)
 	return s.commitLocked(next)
+}
+
+// isRuntimeKeyLocked reports whether the named key comes from the state
+// file rather than waygate.yaml.
+func (s *Store) isRuntimeKeyLocked(name string) bool {
+	if _, inSeed := s.seedKeyLocked(name); inSeed {
+		return false
+	}
+	_, added := s.overlay.AddedKeys[name]
+	return added
 }
 
 func (s *Store) seedKeyLocked(name string) (config.VirtualKey, bool) {

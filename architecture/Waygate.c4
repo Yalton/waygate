@@ -16,7 +16,7 @@ model {
     config = component 'Config' {
       summary 'YAML config schema, ${VAR} and ${VAR:-default} interpolation, defaults, validation, secret redaction, and per-provider/MCP env expansion.'
       description 'YAML config schema, ${VAR} and ${VAR:-default} interpolation, defaults, validation, secret redaction, and per-provider/MCP env expansion. Every other package takes its settings from these types.'
-      technology '4 files, 42 symbols'
+      technology '5 files, 46 symbols'
     }
     health = component 'Health' {
       summary 'Rolling per-upstream success windows for model providers and MCP servers, optional /healthz probes, and deduplicated FIRING/RESOLVED webhooks (generic, ntfy, opmodel).'
@@ -41,7 +41,7 @@ model {
     state = component 'State' {
       summary 'Persistent JSON overlay of runtime edits (MCP servers, roles, providers, virtual-key namespace and tool scopes) on top of the YAML seed config.'
       description 'Persistent JSON overlay of runtime edits (MCP servers, roles, providers, virtual-key namespace and tool scopes) on top of the YAML seed config. Validates each change, writes the file atomically, and returns the new effective config. Also exports seed plus overlay as a secret-free YAML and reports drift between them.'
-      technology '3 files, 18 symbols'
+      technology '4 files, 24 symbols'
     }
     ui = component 'Ui' {
       summary 'Server-rendered control panel at /ui (one embedded HTML template with inline JS) showing roles, providers, MCP namespaces and health, with admin forms that call the admin API.'
@@ -81,7 +81,7 @@ model {
     description 'imports (1)'
   }
   Waygate.state -[uses]-> Waygate.config {
-    description 'imports (3)'
+    description 'imports (4)'
   }
   Waygate.ui -[uses]-> Waygate.config {
     description 'imports (1)'

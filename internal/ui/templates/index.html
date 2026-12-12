@@ -222,6 +222,11 @@
     .kv-rows { display: flex; flex-direction: column; gap: 6px; }
     .kv-row { display: grid; grid-template-columns: 1fr 1.4fr auto; gap: 6px; }
     .field-hint { font-size: 0.75rem; color: var(--muted); margin-top: 4px; }
+    .modal-error { display: none; margin: 4px 0 0; padding: 8px 10px; border: 1px solid var(--err); border-radius: 6px; color: #fecaca; font-size: 0.85rem; }
+    .modal-error.show { display: block; }
+    .modal-lead { font-size: 0.85rem; color: var(--muted); margin: -6px 0 14px; line-height: 1.5; }
+    .secret-value { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; resize: none; }
+    .field.invalid .ns-grid, .field.invalid > input { outline: 1px solid var(--err); outline-offset: 3px; border-radius: 4px; }
     .ns-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px 12px; margin-top: 6px; }
     .ns-grid .checkbox-row { margin-top: 0; }
     .ns-grid.off { opacity: 0.45; pointer-events: none; }
@@ -547,6 +552,7 @@
   </div>
 
   {{ template "keys-modal" . }}
+  {{ if .KeysEditable }}{{ template "new-key-modals" . }}{{ end }}
 
   <!-- Role Modal -->
   <div id="role-modal" class="modal-backdrop">

@@ -38,8 +38,11 @@ type AuthConfig struct {
 // VirtualKey authenticates a client and scopes which model roles, MCP
 // namespaces and MCP tools it may access.
 type VirtualKey struct {
-	Name              string   `yaml:"name"`
-	Key               string   `yaml:"key"`
+	Name string `yaml:"name"`
+	Key  string `yaml:"key,omitempty"`
+	// KeySHA256 is the SHA-256 (lowercase hex) of the secret, for a key whose
+	// secret Waygate does not store. Set exactly one of Key and KeySHA256.
+	KeySHA256         string   `yaml:"key_sha256,omitempty"`
 	AllowedRoles      []string `yaml:"allowed_roles,omitempty"`
 	AllowedNamespaces []string `yaml:"allowed_namespaces,omitempty"`
 	// AllowedTools narrows MCP access to single tools, named as clients see
@@ -387,13 +390,20 @@ func (c *Config) Validate() error {
 		if strings.TrimSpace(vk.Name) == "" {
 			errs = append(errs, fmt.Errorf("auth.virtual_keys[%d]: name is required", i))
 		}
-		if strings.TrimSpace(vk.Key) == "" {
-			errs = append(errs, fmt.Errorf("auth.virtual_keys[%d] (%s): key is required", i, vk.Name))
-		} else {
-			if _, dup := seenKeys[vk.Key]; dup {
+		hasKey, hasHash := strings.TrimSpace(vk.Key) != "", vk.KeySHA256 != ""
+		switch {
+		case !hasKey && !hasHash:
+			errs = append(errs, fmt.Errorf("auth.virtual_keys[%d] (%s): key or key_sha256 is required", i, vk.Name))
+		case hasKey && hasHash:
+			errs = append(errs, fmt.Errorf("auth.virtual_keys[%d] (%s): set key or key_sha256, not both", i, vk.Name))
+		case hasHash && !sha256Hex.MatchString(vk.KeySHA256):
+			errs = append(errs, fmt.Errorf("auth.virtual_keys[%d] (%s): key_sha256 must be 64 lowercase hex characters", i, vk.Name))
+		default:
+			id := vk.identity()
+			if _, dup := seenKeys[id]; dup {
 				errs = append(errs, fmt.Errorf("auth.virtual_keys[%d] (%s): duplicate key", i, vk.Name))
 			}
-			seenKeys[vk.Key] = struct{}{}
+			seenKeys[id] = struct{}{}
 		}
 		for _, entry := range vk.AllowedTools {
 			if !validAllowedTool(entry) {

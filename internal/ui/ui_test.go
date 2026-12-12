@@ -316,3 +316,32 @@ func TestUpstreamHealthListsTroubleFirst(t *testing.T) {
 		t.Fatalf("health order = %v, want %v", got, want)
 	}
 }
+
+// waygate-snm: keys created at runtime are marked and can be deleted; keys
+// from waygate.yaml cannot. The New Key dialog is offered.
+func TestKeysPanelRuntimeKeys(t *testing.T) {
+	sb := mcp.NewSwitchboard(config.MCPConfig{})
+	defer sb.Close()
+	views := []config.KeyView{
+		{Name: "yaml-key", AllowedRoles: []string{"*"}, AllowedNamespaces: []string{"*"}, Source: config.KeySourceConfig},
+		{Name: "picker", AllowedRoles: []string{"none"}, AllowedNamespaces: []string{"opmodel"}, Source: config.KeySourceRuntime},
+	}
+	h := Handler(DataProvider{
+		Config:       &config.Config{MCP: config.MCPConfig{Servers: map[string]config.MCPServerConfig{"opmodel": {}}}},
+		Switchboard:  sb,
+		AdminEnabled: func() bool { return true },
+		IsAdmin:      func(*http.Request) bool { return true },
+		Keys:         func() []config.KeyView { return views },
+	})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ui", nil))
+	body := rec.Body.String()
+	for _, want := range []string{"+ New Key", `id="new-key-modal"`, `id="key-secret-modal"`, "created here", `"runtime":true`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("keys panel missing %q", want)
+		}
+	}
+	if n := strings.Count(body, "deleteKey(this.dataset.key)"); n != 1 {
+		t.Errorf("Delete buttons = %d, want 1 (runtime key only)", n)
+	}
+}
