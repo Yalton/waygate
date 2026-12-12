@@ -216,3 +216,43 @@ func TestSignedOutPageShowsNoUpstreamData(t *testing.T) {
 		}
 	}
 }
+
+func TestKeysPanelListsScopesWithoutSecrets(t *testing.T) {
+	sb := mcp.NewSwitchboard(config.MCPConfig{})
+	defer sb.Close()
+	views := []config.KeyView{
+		{Name: "paperclip", AllowedRoles: []string{"disabled"}, AllowedNamespaces: []string{"forgejo", "agora"}, Overridden: []string{"allowed_namespaces"}},
+		{Name: "desk", AllowedRoles: []string{"*"}, AllowedNamespaces: []string{"*"}},
+	}
+	h := Handler(DataProvider{
+		Config:       &config.Config{MCP: config.MCPConfig{Servers: map[string]config.MCPServerConfig{"forgejo": {}, "agora": {}}}},
+		Switchboard:  sb,
+		AdminEnabled: func() bool { return true },
+		IsAdmin:      func(*http.Request) bool { return true },
+		Keys:         func() []config.KeyView { return views },
+	})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ui", nil))
+	body := rec.Body.String()
+	if strings.Contains(body, "<code>disabled</code>") {
+		t.Errorf("a role list naming no configured role should read as none")
+	}
+	for _, want := range []string{"Virtual Keys", `<span class="scope-all">none</span>`, "<code>paperclip</code>", "<code>agora</code> <code>forgejo</code>", `<span class="scope-all">all</span>`, "changed at runtime", "resetKey(this.dataset.key)", `"name":"paperclip"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("keys panel missing %q", want)
+		}
+	}
+	if strings.Count(body, "resetKey(this.dataset.key)") != 1 {
+		t.Errorf("Reset should show only for the overridden key")
+	}
+
+	h = Handler(DataProvider{
+		AdminEnabled: func() bool { return true },
+		IsAdmin:      func(*http.Request) bool { return true },
+	})
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ui", nil))
+	if strings.Contains(rec.Body.String(), "Virtual Keys") {
+		t.Errorf("keys panel shown without a state store")
+	}
+}

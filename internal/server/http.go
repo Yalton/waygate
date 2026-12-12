@@ -90,13 +90,17 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/catalog", s.handleCatalog)
 	s.mux.HandleFunc("POST /api/v1/catalog/refresh", s.handleCatalogRefresh)
 	s.registerAdminRoutes()
-	s.mux.Handle("GET /ui", ui.Handler(ui.DataProvider{
+	dp := ui.DataProvider{
 		ConfigFunc:   s.effectiveConfig,
 		Switchboard:  s.switchboard,
 		Health:       s.health,
 		AdminEnabled: func() bool { return s.adminToken() != "" },
 		IsAdmin:      s.isAdminAuthenticated,
-	}))
+	}
+	if s.store != nil {
+		dp.Keys = s.store.KeyViews
+	}
+	s.mux.Handle("GET /ui", ui.Handler(dp))
 }
 
 func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
