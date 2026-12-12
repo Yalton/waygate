@@ -286,3 +286,33 @@ func TestStatusColumnsSayWhatTheyMeasure(t *testing.T) {
 		t.Error("ambiguous Status/State column header is back")
 	}
 }
+
+func TestUpstreamHealthListsTroubleFirst(t *testing.T) {
+	tr := health.NewTracker(config.HealthConfig{WindowSize: 10, FailureThreshold: 2}, nil)
+	fail := errors.New("down")
+	tr.Record("mcp", "a-ok", nil)
+	tr.Record("mcp", "b-firing", fail)
+	tr.Record("mcp", "b-firing", fail)
+	tr.Record("provider", "c-ok", nil)
+	tr.Record("provider", "d-degraded", fail)
+	tr.Record("mcp", "e-degraded", fail)
+	data := BuildPageData(httptest.NewRequest(http.MethodGet, "/ui", nil), DataProvider{
+		Health:       tr,
+		AdminEnabled: func() bool { return true },
+		IsAdmin:      func(*http.Request) bool { return true },
+	})
+	var got []string
+	for _, h := range data.Health {
+		got = append(got, string(h.State)+":"+h.Kind+"/"+h.Name)
+	}
+	want := []string{
+		"firing:mcp/b-firing",
+		"degraded:mcp/e-degraded",
+		"degraded:provider/d-degraded",
+		"healthy:mcp/a-ok",
+		"healthy:provider/c-ok",
+	}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("health order = %v, want %v", got, want)
+	}
+}
