@@ -141,6 +141,7 @@ Every response carries an `X-Request-Id` header. Waygate keeps a caller-supplied
 
 - `done`: the call completed (for a stream, the model sent its finish reason).
 - `client_cancel`: the client disconnected first.
+- `shutdown`: Waygate was stopping and cancelled the call after its 10-second grace period.
 - `deadline`: the caller's own context deadline expired; Waygate sets none.
 - `upstream_error`: the provider failed, including connection and upstream timeouts.
 
