@@ -43,6 +43,15 @@ services:
   config-export:
     image: waygate:local
     restart: unless-stopped
+    # The image healthcheck probes the server port, which this service does
+    # not serve. Healthy here means the export was refreshed in the last
+    # two hours.
+    healthcheck:
+      test: ["CMD-SHELL", "find /out/waygate.live.yaml -mmin -125 | grep -q ."]
+      interval: 5m
+      timeout: 5s
+      start_period: 30s
+      retries: 1
     user: "0:0"
     entrypoint: ["/bin/sh", "-c"]
     command:
