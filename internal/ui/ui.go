@@ -257,7 +257,7 @@ func BuildPageData(r *http.Request, dp DataProvider) PageData {
 	}
 
 	if dp.Health != nil {
-		data.Health = dp.Health.Snapshot()
+		data.Health = unhealthyFirst(dp.Health.Snapshot())
 		for _, h := range data.Health {
 			if h.State == health.StateFiring {
 				data.FiringCount++
@@ -266,6 +266,27 @@ func BuildPageData(r *http.Request, dp DataProvider) PageData {
 	}
 
 	return data
+}
+
+// healthRank orders Upstream Health rows so trouble shows first.
+var healthRank = map[health.State]int{
+	health.StateFiring:   0,
+	health.StateDegraded: 1,
+	health.StateUnknown:  2,
+	health.StateHealthy:  3,
+}
+
+// unhealthyFirst sorts firing, then degraded, unknown and healthy upstreams,
+// keeping the snapshot's kind and name order within each state.
+func unhealthyFirst(rows []health.UpstreamStatus) []health.UpstreamStatus {
+	rank := func(s health.State) int {
+		if r, ok := healthRank[s]; ok {
+			return r
+		}
+		return len(healthRank)
+	}
+	sort.SliceStable(rows, func(i, j int) bool { return rank(rows[i].State) < rank(rows[j].State) })
+	return rows
 }
 
 // keyRows turns the store's secret-free key views into Keys panel rows.
