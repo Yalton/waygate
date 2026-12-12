@@ -6,7 +6,7 @@ model {
     waygate = component 'Waygate' {
       summary 'Binary entry point and composition root.'
       description 'Binary entry point and composition root. Parses subcommands (serve, client-config, mcp, role, provider, key, config export), loads config, and wires the router, MCP switchboard, health tracker, state store and HTTP server together.'
-      technology '2 files, 0 symbols'
+      technology '3 files, 0 symbols'
     }
     cli = component 'Cli' {
       summary 'Client-side commands: generates ready-to-paste client configs for Claude Code, Codex, Antigravity, OpenCode, Hermes and chezmoi, …'
@@ -31,12 +31,12 @@ model {
     router = component 'Router' {
       summary 'Role-based model routing on Bifrost: maps role names to provider/model targets with fallbacks, per-role default params and priority-header key selection, …'
       description 'Role-based model routing on Bifrost: maps role names to provider/model targets with fallbacks, per-role default params and priority-header key selection, and reloads live when providers or roles change.'
-      technology '2 files, 27 symbols'
+      technology '2 files, 30 symbols'
     }
     server = component 'Server' {
       summary 'HTTP surface: /v1 model endpoints, /mcp, the catalog, health and readiness, the admin CRUD API and UI login.'
       description 'HTTP surface: /v1 model endpoints, /mcp, the catalog, health and readiness, the admin CRUD API and UI login. Authenticates virtual keys and the admin token. Routes are listed in SPEC.md section 3.'
-      technology '4 files, 7 symbols'
+      technology '5 files, 7 symbols'
     }
     state = component 'State' {
       summary 'Persistent JSON overlay of runtime edits (MCP servers, roles, providers, virtual-key namespace and tool scopes) on top of the YAML seed config.'
@@ -72,7 +72,7 @@ model {
     description 'imports (2)'
   }
   Waygate.server -[uses]-> Waygate.router {
-    description 'imports (2)'
+    description 'imports (3)'
   }
   Waygate.server -[uses]-> Waygate.state {
     description 'imports (2)'
@@ -105,7 +105,7 @@ model {
     description 'imports (1)'
   }
   Waygate.waygate -[uses]-> Waygate.router {
-    description 'imports (1)'
+    description 'imports (2)'
   }
   Waygate.waygate -[uses]-> Waygate.server {
     description 'imports (1)'
@@ -133,7 +133,7 @@ views {
   view slice_3 {
     title 'Waygate — L4 Components (3/5)'
     description 'Router and their direct dependencies'
-    include Waygate.router, Waygate.server, Waygate.config
+    include Waygate.router, Waygate.server, Waygate.waygate
     autoLayout TopBottom
   }
 
@@ -147,7 +147,7 @@ views {
   view slice_5 {
     title 'Waygate — L4 Components (5/5)'
     description 'Import links not drawn on the other views'
-    include Waygate.ui, Waygate.mcp, Waygate.waygate, Waygate.health, Waygate.router
+    include Waygate.router, Waygate.config, Waygate.ui, Waygate.mcp, Waygate.waygate, Waygate.health
     autoLayout TopBottom
   }
 }
