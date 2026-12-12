@@ -35,5 +35,31 @@ services:
       - "host.docker.internal:host-gateway"
     stop_grace_period: 130s
 
+  # Writes live-config/waygate.live.yaml at start and every hour: waygate.yaml
+  # merged with runtime changes from the state file, secrets as ${VAR}
+  # references (see "Keep the repository config in step" in README.md). It
+  # runs as root only to read the state file and hand the result, mode 0600,
+  # to whoever owns waygate.yaml on the host, so host backups can read it.
+  config-export:
+    image: waygate:local
+    restart: unless-stopped
+    user: "0:0"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          if waygate config export --config /etc/waygate/waygate.yaml --state-file /data/waygate-state.json --out /out/.waygate.live.yaml.tmp; then
+            owner="$$(stat -c %u:%g /etc/waygate/waygate.yaml)"
+            chown "$$owner" /out /out/.waygate.live.yaml.tmp && mv /out/.waygate.live.yaml.tmp /out/waygate.live.yaml
+          fi
+          sleep 3600
+        done
+    volumes:
+      - ./waygate.yaml:/etc/waygate/waygate.yaml:ro
+      - waygate-data:/data:ro
+      - ./live-config:/out
+    depends_on:
+      - waygate
+
 volumes:
   waygate-data:

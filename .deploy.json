@@ -3,6 +3,7 @@
   "config_files": [
     "waygate.yaml",
     ".env",
-    "github-mcp.env"
+    "github-mcp.env",
+    "live-config/waygate.live.yaml"
   ]
 }

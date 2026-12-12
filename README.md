@@ -67,6 +67,8 @@ docker compose exec -T waygate waygate config export > waygate.live.yaml
 docker compose exec -T waygate waygate config export --check --against /dev/stdin < waygate.live.yaml
 ```
 
+The Compose file also runs a small `config-export` service that refreshes `live-config/waygate.live.yaml` at start and every hour. It is mode 0600, owned by the host user who owns `waygate.yaml`, and git-ignored, so a host backup always has a current copy of the live config without anyone running the command.
+
 ## Quick start
 
 ```bash
