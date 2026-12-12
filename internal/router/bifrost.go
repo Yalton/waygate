@@ -557,6 +557,7 @@ func prepareOpenAIChatRequest(ctx context.Context, cfg *config.Config, rawBody [
 	bifrostReq.Provider = schemas.ModelProvider(role.Provider)
 	bifrostReq.Model = role.Model
 	bifrostReq.Fallbacks = buildFallbacks(role)
+	bifrostReq.Input = hoistToolResultImages(bifrostReq.Input)
 
 	// Ensure any non-standard role params (e.g. chat_template_kwargs,
 	// reasoning_effort) survive conversion into ExtraParams.
@@ -704,6 +705,7 @@ func prepareAnthropicRequest(ctx context.Context, cfg *config.Config, rawBody []
 	bifrostReq.Provider = schemas.ModelProvider(role.Provider)
 	bifrostReq.Model = role.Model
 	bifrostReq.Fallbacks = buildFallbacks(role)
+	bifrostReq.Input = hoistToolResultImages(bifrostReq.Input)
 
 	applyExtraParamsFromMerged(merged, role, bifrostReq)
 
