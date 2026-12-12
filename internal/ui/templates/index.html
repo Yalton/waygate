@@ -313,7 +313,7 @@
             <td data-label="Tools">{{ .ToolCount }}</td>
             <td data-label="Status">{{ if .Disabled }}<span class="badge badge-unknown">disabled</span>{{ else if .LastError }}<span class="badge badge-firing">error</span> <code>{{ .LastError }}</code>{{ else }}<span class="badge badge-healthy">ok</span>{{ end }}</td>
             {{ if $.IsAdmin }}
-            <td data-label="Actions" class="actions">
+            <td class="actions">
               <div class="actions-row">
                 <button class="secondary sm" onclick="testSavedMCP('{{ .Namespace }}')">Test</button>
                 <button class="secondary sm" onclick="openMCPModal('{{ .Namespace }}')">Edit</button>
@@ -358,7 +358,7 @@
             <td data-label="Fallback Policy">{{ .FallbackSummary }}</td>
             <td data-label="Description">{{ .Description }}</td>
             {{ if $.IsAdmin }}
-            <td data-label="Actions" class="actions">
+            <td class="actions">
               <div class="actions-row">
                 <button class="secondary sm" onclick="openRoleModal('{{ .Name }}','{{ .Provider }}','{{ .Model }}',{{ .AllowFallback }},'{{ .Description }}','{{ .ParamsJSON }}')">Edit</button>
                 <button class="danger sm" onclick="deleteRole('{{ .Name }}')">Delete</button>
@@ -402,7 +402,7 @@
             <td data-label="Base URL"><code>{{ if .BaseURL }}{{ .BaseURL }}{{ else }}(default){{ end }}</code></td>
             <td data-label="Auth">{{ if .Keyless }}<span class="badge badge-unknown">keyless</span>{{ else if .HasAPIKey }}<code>••••••••</code>{{ else }}<span class="badge badge-degraded">unset</span>{{ end }}</td>
             {{ if $.IsAdmin }}
-            <td data-label="Actions" class="actions">
+            <td class="actions">
               <div class="actions-row">
                 <button class="secondary sm" onclick="openProviderModal('{{ .Name }}','{{ .Type }}','{{ .BaseURL }}',{{ .Keyless }},{{ .HasAPIKey }},'{{ .PriorityHeader }}')">Edit</button>
                 <button class="danger sm" onclick="deleteProvider('{{ .Name }}')">Delete</button>
