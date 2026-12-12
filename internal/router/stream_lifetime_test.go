@@ -3,6 +3,7 @@ package router
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -195,20 +196,15 @@ func TestClientDisconnectCancelsUpstream(t *testing.T) {
 						}
 					}
 				}
-				// Hold the response, as a model does while it reads a long
-				// prompt, then start streaming. Bifrost's fasthttp client
-				// cannot abort a request before response headers arrive
-				// (waygate-4ax), so the cancel lands at the first read.
-				time.Sleep(1500 * time.Millisecond)
-				w.Header().Set("Content-Type", "text/event-stream")
-				w.WriteHeader(http.StatusOK)
-				for {
-					writeChunk(w, "x", false)
-					select {
-					case <-time.After(100 * time.Millisecond):
-					case <-r.Context().Done():
-						return
-					}
+				// net/http notices a closed client connection only after the
+				// handler has read the request body.
+				_, _ = io.Copy(io.Discard, r.Body)
+				// Hold the response headers, as a model does while it reads a
+				// long prompt. The client's cancel must close the upstream
+				// socket while it waits (waygate-4ax), not at the first read.
+				select {
+				case <-time.After(30 * time.Second):
+				case <-r.Context().Done():
 				}
 			}))
 			defer upstream.Close()
@@ -246,8 +242,8 @@ func TestClientDisconnectCancelsUpstream(t *testing.T) {
 
 			select {
 			case <-upstreamGone:
-			case <-time.After(5 * time.Second):
-				t.Fatalf("upstream request was not cancelled after the client disconnected")
+			case <-time.After(2 * time.Second):
+				t.Fatalf("upstream request was not cancelled within 2 s of the client disconnecting")
 			}
 			if ch != nil {
 				done := make(chan struct{})
@@ -351,5 +347,33 @@ func TestCancelledCallNotRecordedAsProviderFailure(t *testing.T) {
 	defer mu.Unlock()
 	if len(failures) != 0 {
 		t.Fatalf("cancelled call recorded as provider failure: %v", failures)
+	}
+}
+
+// A non-streaming call whose client disconnects must cancel the upstream
+// request too, not leave it running until the upstream answers (waygate-4ax).
+func TestNonStreamingClientDisconnectCancelsUpstream(t *testing.T) {
+	upstreamGone := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(upstreamGone)
+		_, _ = io.Copy(io.Discard, r.Body) // lets net/http notice the client closing
+		select {
+		case <-time.After(10 * time.Second):
+		case <-r.Context().Done():
+		}
+	}))
+	defer upstream.Close()
+
+	r := streamRouter(t, upstream.URL)
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		_, _, _ = r.ChatCompletion(ctx, []byte(`{"model":"deep","messages":[{"role":"user","content":"hi"}]}`), nil)
+	}()
+	time.Sleep(300 * time.Millisecond)
+	cancel()
+	select {
+	case <-upstreamGone:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("upstream request still running 3 s after the client disconnected")
 	}
 }

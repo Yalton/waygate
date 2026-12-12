@@ -171,11 +171,11 @@ func (r *Router) Shutdown() {
 
 // ShutdownContext stops the router, waits for in-flight calls to release it
 // and then shuts down the Bifrost engine. If ctx ends first it returns
-// ctx.Err() and leaves the rest running in the background: a provider request
-// Bifrost cannot cancel (a non-streaming call, or a stream before its first
-// byte; see waygate-4ax) holds both the call and Bifrost's own Shutdown, which
-// waits for its workers, and the process is about to exit anyway. Later calls
-// return nil at once.
+// ctx.Err() and leaves the rest running in the background, since the process
+// is about to exit anyway. Bifrost closes a provider's socket when the call's
+// context ends, so cancelled calls normally release at once; the bound keeps a
+// worker that is still stuck from holding Bifrost's own Shutdown, which waits
+// for its workers, past the caller's deadline. Later calls return nil at once.
 func (r *Router) ShutdownContext(ctx context.Context) error {
 	r.ready.Store(false)
 	r.mu.Lock()
@@ -839,7 +839,12 @@ func (a *waygateAccount) GetConfigForProvider(providerKey schemas.ModelProvider)
 		netCfg.BaseURL = normalizeProviderBaseURL(p.BaseURL, providerKey, baseType)
 	}
 	if len(p.ExtraHeaders) > 0 {
-		netCfg.ExtraHeaders = p.ExtraHeaders
+		// Literal values: Waygate has already expanded ${VAR} references, and
+		// schemas.NewSecretVar would re-read an "env." or "vault." prefix.
+		netCfg.ExtraHeaders = make(map[string]schemas.SecretVar, len(p.ExtraHeaders))
+		for k, v := range p.ExtraHeaders {
+			netCfg.ExtraHeaders[k] = schemas.SecretVar{Val: v}
+		}
 	}
 	// Waygate never ends a model call on its own (only the client or the
 	// upstream may). Bifrost treats 0 as "use the default" for both of these,
