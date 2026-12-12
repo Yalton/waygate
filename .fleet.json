@@ -1,5 +1,12 @@
 {
   "name": "waygate",
   "types": ["web-service", "agent-tool"],
-  "verify_command": "go vet ./... && go test ./..."
+  "verify_command": "go vet ./... && go test ./...",
+  "git_authority": {
+    "commit": "agent",
+    "push_branch": "agent",
+    "push_main": "owner",
+    "merge": "pr",
+    "default_branch": "main"
+  }
 }
