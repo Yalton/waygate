@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -16,7 +17,7 @@ import (
 // with --check), 1 drift found with --check, 2 usage or read error.
 func runConfig(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] != "export" {
-		fmt.Fprintln(stderr, "usage: waygate config export [--config F] [--state-file F] [--out F] [--check] [--json]")
+		fmt.Fprintln(stderr, "usage: waygate config export [--config F] [--state-file F] [--out F] [--check [--against F]] [--json]")
 		return 2
 	}
 	defaultConfig := os.Getenv("WAYGATE_CONFIG")
@@ -29,6 +30,7 @@ func runConfig(args []string, stdout, stderr io.Writer) int {
 	statePath := fs.String("state-file", os.Getenv("WAYGATE_STATE_FILE"), "State file with runtime changes (default: WAYGATE_STATE_FILE, then server.state_file)")
 	outPath := fs.String("out", "", "Write the export here instead of stdout")
 	check := fs.Bool("check", false, "Report drift only; exit 1 when the state file changes anything")
+	against := fs.String("against", "", "With --check: compare the export to this saved export instead; exit 1 when they differ")
 	asJSON := fs.Bool("json", false, "Print a JSON report (drift, new env vars, and the YAML unless --check)")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
@@ -61,6 +63,28 @@ func runConfig(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintf(stderr, "waygate config export: %v\n", err)
 		return 2
+	}
+
+	if *against != "" {
+		saved, err := os.ReadFile(*against)
+		if err != nil {
+			fmt.Fprintf(stderr, "waygate config export: %v\n", err)
+			return 2
+		}
+		same := bytes.Equal(saved, exp.YAML)
+		if *asJSON {
+			enc := json.NewEncoder(stdout)
+			enc.SetIndent("", "  ")
+			_ = enc.Encode(map[string]any{"against": *against, "matches": same, "drift": nonNilList(exp.Drift)})
+		} else if same {
+			fmt.Fprintf(stdout, "no drift: %s matches the live config\n", *against)
+		} else {
+			fmt.Fprintf(stdout, "drift: %s differs from the live config; run `waygate config export --out %s` to refresh it\n", *against, *against)
+		}
+		if same {
+			return 0
+		}
+		return 1
 	}
 
 	if *asJSON {

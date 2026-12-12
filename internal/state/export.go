@@ -60,7 +60,9 @@ func BuildExport(seedYAML, stateJSON []byte) (*Export, error) {
 	_ = enc.Close()
 	out := buf.Bytes()
 	header := "# Exported by `waygate config export`: waygate.yaml merged with runtime\n" +
-		"# changes from the state file. Secrets are ${VAR} references only.\n"
+		"# changes from the state file. Key secrets, admin token, API keys and\n" +
+		"# secret-named headers and env vars are ${VAR} references. URLs, stdio\n" +
+		"# args and other headers are copied as written: check them before sharing.\n"
 	return &Export{YAML: append([]byte(header), out...), NewEnvVars: names, Drift: drift}, nil
 }
 

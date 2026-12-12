@@ -45,11 +45,17 @@ Add `--json` for machine-readable output. Errors exit 1.
 
 ## Keep the repository config in step
 
-Runtime edits live only in the state file. `waygate config export` writes `waygate.yaml` merged with the state file, with every secret as a `${VAR}` reference (plain secrets from the state file get new variable names, listed on stderr). `waygate config export --check` lists what the state file changes and exits 1 when it changes anything, 0 when it changes nothing, 2 on error. In Docker Compose:
+Runtime edits live only in the state file. `waygate config export` writes `waygate.yaml` merged with the state file. Virtual-key secrets, the admin token, provider API and priority keys, and headers or env vars whose names look secret (authorization, token, key, secret, password) become `${VAR}` references; plain values from the state file get new variable names, listed on stderr. URLs, stdio arguments and other headers are copied as written, so check them before sharing the file.
+
+- `--check` lists what the state file changes relative to `waygate.yaml`.
+- `--check --against FILE` compares the export with a saved export, so it stays green after a deliberate runtime change once the saved file is refreshed.
+
+Both exit 0 when nothing differs, 1 when something does, 2 on error. In Docker Compose:
 
 ```bash
 docker compose exec waygate waygate config export --check
-docker compose exec waygate waygate config export > waygate.live.yaml
+docker compose exec -T waygate waygate config export > waygate.live.yaml
+docker compose exec -T waygate waygate config export --check --against /dev/stdin < waygate.live.yaml
 ```
 
 ## Quick start
