@@ -19,6 +19,11 @@ services:
       # server. Kept apart from .env so a setup script can write it alone.
       - path: github-mcp.env
         required: false
+      # Optional: tokens for other MCP upstreams (for example a per-agent
+      # Forgejo token), registered as ${VAR} references so the state file
+      # never holds the value.
+      - path: mcp-secrets.env
+        required: false
     environment:
       WAYGATE_STATE_FILE: /data/waygate-state.json
     ports:
