@@ -68,7 +68,7 @@ func (r *Router) SetObserver(fn func(provider string, err error)) {
 	r.mu.Unlock()
 }
 
-func (r *Router) observe(provider string, bErr *schemas.BifrostError) {
+func (r *Router) observe(ctx context.Context, provider string, bErr *schemas.BifrostError) {
 	r.mu.RLock()
 	fn := r.observer
 	r.mu.RUnlock()
@@ -76,6 +76,12 @@ func (r *Router) observe(provider string, bErr *schemas.BifrostError) {
 		return
 	}
 	if bErr != nil {
+		// A call the client (or a Waygate shutdown) cancelled says nothing
+		// about the provider's health; recording it would count every
+		// deploy's interrupted calls as provider failures.
+		if ctx != nil && errors.Is(ctx.Err(), context.Canceled) {
+			return
+		}
 		fn(provider, errors.New(bErr.GetErrorString()))
 		return
 	}
@@ -156,16 +162,40 @@ func (r *Router) acquireState() (*routerState, func()) {
 	}
 }
 
-// Shutdown cleanly shuts down the underlying Bifrost engine.
+// Shutdown stops the router and shuts down the underlying Bifrost engine once
+// every in-flight call has released it. It waits without limit; use
+// ShutdownContext to bound the wait.
 func (r *Router) Shutdown() {
+	_ = r.ShutdownContext(context.Background())
+}
+
+// ShutdownContext stops the router, waits for in-flight calls to release it
+// and then shuts down the Bifrost engine. If ctx ends first it returns
+// ctx.Err() and leaves the rest running in the background: a provider request
+// Bifrost cannot cancel (a non-streaming call, or a stream before its first
+// byte; see waygate-4ax) holds both the call and Bifrost's own Shutdown, which
+// waits for its workers, and the process is about to exit anyway. Later calls
+// return nil at once.
+func (r *Router) ShutdownContext(ctx context.Context) error {
 	r.ready.Store(false)
 	r.mu.Lock()
 	st := r.state
 	r.state = nil
 	r.mu.Unlock()
-	if st != nil && st.client != nil {
+	if st == nil || st.client == nil {
+		return nil
+	}
+	stopped := make(chan struct{})
+	go func() {
 		st.wg.Wait()
 		st.client.Shutdown()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 
@@ -431,7 +461,7 @@ func (r *Router) observeStream(clientCtx context.Context, bctx *schemas.BifrostC
 		} else {
 			lg.finish(clientCtx, bctx, streamErr, nil)
 		}
-		r.observe(provider, streamErr)
+		r.observe(clientCtx, provider, streamErr)
 	}()
 	return out
 }
@@ -463,7 +493,7 @@ func (r *Router) ChatCompletion(ctx context.Context, rawBody []byte, headers htt
 		lg.served(resp.ExtraFields.RoutingInfo)
 	}
 	lg.finish(ctx, bctx, bErr, chatUsage(resp))
-	r.observe(string(req.Provider), bErr)
+	r.observe(ctx, string(req.Provider), bErr)
 	if bErr != nil {
 		return nil, bErr, nil
 	}
@@ -493,7 +523,7 @@ func (r *Router) ChatCompletionStream(ctx context.Context, rawBody []byte, heade
 		lg.finish(ctx, bctx, bErr, nil)
 		cancel()
 		release()
-		r.observe(string(req.Provider), bErr)
+		r.observe(ctx, string(req.Provider), bErr)
 		return nil, bErr, nil
 	}
 	return r.observeStream(ctx, bctx, lg, string(req.Provider), ch, cancel, release), nil, nil
@@ -605,7 +635,7 @@ func (r *Router) Messages(ctx context.Context, rawBody []byte, headers http.Head
 		lg.served(resp.ExtraFields.RoutingInfo)
 	}
 	lg.finish(ctx, bctx, bErr, chatUsage(resp))
-	r.observe(string(req.Provider), bErr)
+	r.observe(ctx, string(req.Provider), bErr)
 	if bErr != nil {
 		return nil, bErr, nil
 	}
@@ -636,7 +666,7 @@ func (r *Router) MessagesStream(ctx context.Context, rawBody []byte, headers htt
 		lg.finish(ctx, bctx, bErr, nil)
 		cancel()
 		release()
-		r.observe(string(req.Provider), bErr)
+		r.observe(ctx, string(req.Provider), bErr)
 		return nil, bErr, nil
 	}
 	return r.observeStream(ctx, bctx, lg, string(req.Provider), ch, cancel, release), nil, nil
@@ -725,7 +755,7 @@ func (r *Router) Embeddings(ctx context.Context, rawBody []byte, headers http.He
 		lg.served(resp.ExtraFields.RoutingInfo)
 	}
 	lg.finish(ctx, bctx, bErr, embUsage)
-	r.observe(string(bifrostReq.Provider), bErr)
+	r.observe(ctx, string(bifrostReq.Provider), bErr)
 	if bErr != nil {
 		return nil, bErr, nil
 	}

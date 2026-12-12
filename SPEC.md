@@ -55,6 +55,8 @@ Every route the server registers, written exactly as it appears in `internal/ser
 | `POST /v1/messages` | client key | Anthropic messages; `model` names a role |
 | `POST /v1/embeddings` | client key | OpenAI embeddings; `model` names a role |
 
+On shutdown (SIGTERM) Waygate gives in-flight calls 10 s, then cancels them and exits within 15 s. A cut stream ends with an error event of type `server_shutdown` (OpenAI) or an `api_error` event (Anthropic) instead of a normal end; a cut non-streaming call gets 503 with the same error type. Clients should retry.
+
 ### MCP switchboard and catalog
 
 | Route | Auth | Purpose |

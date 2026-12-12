@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -191,10 +192,10 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if bErr != nil {
-			writeBifrostErr(w, bErr, false)
+			writeBifrostErr(r.Context(), w, bErr, false)
 			return
 		}
-		streamOpenAIChat(w, ch)
+		streamOpenAIChat(r.Context(), w, ch)
 		return
 	}
 
@@ -204,7 +205,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if bErr != nil {
-		writeBifrostErr(w, bErr, false)
+		writeBifrostErr(r.Context(), w, bErr, false)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -239,10 +240,10 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if bErr != nil {
-			writeBifrostErr(w, bErr, true)
+			writeBifrostErr(r.Context(), w, bErr, true)
 			return
 		}
-		streamAnthropicMessages(w, ch)
+		streamAnthropicMessages(r.Context(), w, ch)
 		return
 	}
 
@@ -252,7 +253,7 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if bErr != nil {
-		writeBifrostErr(w, bErr, true)
+		writeBifrostErr(r.Context(), w, bErr, true)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -286,7 +287,7 @@ func (s *Server) handleEmbeddings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if bErr != nil {
-		writeBifrostErr(w, bErr, false)
+		writeBifrostErr(r.Context(), w, bErr, false)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -378,7 +379,7 @@ func (s *Server) writeCatalogResponse(w http.ResponseWriter, r *http.Request, vk
 	})
 }
 
-func streamOpenAIChat(w http.ResponseWriter, ch chan *schemas.BifrostStreamChunk) {
+func streamOpenAIChat(ctx context.Context, w http.ResponseWriter, ch chan *schemas.BifrostStreamChunk) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
@@ -390,6 +391,9 @@ func streamOpenAIChat(w http.ResponseWriter, ch chan *schemas.BifrostStreamChunk
 			continue
 		}
 		if chunk.BifrostError != nil {
+			if shuttingDown(ctx) {
+				break
+			}
 			errPayload, _ := json.Marshal(map[string]any{
 				"error": map[string]any{
 					"message": chunk.BifrostError.GetErrorString(),
@@ -412,13 +416,19 @@ func streamOpenAIChat(w http.ResponseWriter, ch chan *schemas.BifrostStreamChunk
 			}
 		}
 	}
+	if shuttingDown(ctx) {
+		// Not a normal end: tell the client to retry rather than sending
+		// [DONE] after a cut-short answer.
+		writeStreamEvent(w, openAIShutdownEvent)
+		return
+	}
 	_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
 	if flusher != nil {
 		flusher.Flush()
 	}
 }
 
-func streamAnthropicMessages(w http.ResponseWriter, ch chan *schemas.BifrostStreamChunk) {
+func streamAnthropicMessages(ctx context.Context, w http.ResponseWriter, ch chan *schemas.BifrostStreamChunk) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
@@ -430,6 +440,9 @@ func streamAnthropicMessages(w http.ResponseWriter, ch chan *schemas.BifrostStre
 			continue
 		}
 		if chunk.BifrostError != nil {
+			if shuttingDown(ctx) {
+				break
+			}
 			_, _ = io.WriteString(w, anthropic.ToAnthropicChatStreamError(chunk.BifrostError))
 			if flusher != nil {
 				flusher.Flush()
@@ -444,6 +457,9 @@ func streamAnthropicMessages(w http.ResponseWriter, ch chan *schemas.BifrostStre
 				}
 			}
 		}
+	}
+	if shuttingDown(ctx) {
+		writeStreamEvent(w, anthropicShutdownEvent)
 	}
 }
 
@@ -490,7 +506,11 @@ func writeRouterErr(w http.ResponseWriter, err error, isAnthropic bool) {
 	writeOpenAIError(w, status, errType, err.Error())
 }
 
-func writeBifrostErr(w http.ResponseWriter, bErr *schemas.BifrostError, isAnthropic bool) {
+func writeBifrostErr(ctx context.Context, w http.ResponseWriter, bErr *schemas.BifrostError, isAnthropic bool) {
+	if shuttingDown(ctx) {
+		writeShutdownError(w, isAnthropic)
+		return
+	}
 	status := http.StatusBadGateway
 	if bErr.StatusCode != nil && *bErr.StatusCode >= 400 && *bErr.StatusCode < 600 {
 		status = *bErr.StatusCode
