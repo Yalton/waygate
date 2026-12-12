@@ -11,10 +11,17 @@ import (
 	"github.com/maximhq/bifrost/core/schemas"
 )
 
+// ErrShuttingDown is the cancel cause Waygate gives every in-flight request
+// when it stops. The process cancels the http.Server's BaseContext with it
+// (context.WithCancelCause) so handlers and the request log can tell a
+// shutdown from a client that went away.
+var ErrShuttingDown = errors.New("waygate is shutting down; retry the request")
+
 // Model call end reasons, as logged in the "end" field.
 const (
 	EndDone          = "done"
 	EndClientCancel  = "client_cancel"
+	EndShutdown      = "shutdown"
 	EndDeadline      = "deadline"
 	EndUpstreamError = "upstream_error"
 )
@@ -216,6 +223,8 @@ func (l *callLog) finishStream(clientCtx, callCtx context.Context) {
 func endReason(clientCtx, callCtx context.Context, bErr *schemas.BifrostError) string {
 	if clientCtx != nil {
 		switch {
+		case errors.Is(context.Cause(clientCtx), ErrShuttingDown):
+			return EndShutdown
 		case errors.Is(clientCtx.Err(), context.Canceled):
 			return EndClientCancel
 		case errors.Is(clientCtx.Err(), context.DeadlineExceeded):

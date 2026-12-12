@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/waygate-ai/waygate/internal/server"
+	"github.com/waygate-ai/waygate/internal/router"
 )
 
 // Shutdown timing. Docker's stop grace period on ancillabox is 130 s and the
@@ -28,7 +28,7 @@ type routerStopper interface {
 
 // gracefulShutdown stops the gateway within limit. It closes the listener and
 // lets in-flight requests run for grace; then it cancels them with
-// server.ErrShuttingDown so streams end with a retryable error, waits for the
+// router.ErrShuttingDown so streams end with a retryable error, waits for the
 // handlers to write it, and stops the router. Calls Bifrost cannot cancel
 // (waygate-4ax) do not hold the process past limit.
 func gracefulShutdown(srv *http.Server, cancelRequests context.CancelCauseFunc, rt routerStopper, grace, limit time.Duration) error {
@@ -36,11 +36,11 @@ func gracefulShutdown(srv *http.Server, cancelRequests context.CancelCauseFunc, 
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 
-	cut := time.AfterFunc(grace, func() { cancelRequests(server.ErrShuttingDown) })
+	cut := time.AfterFunc(grace, func() { cancelRequests(router.ErrShuttingDown) })
 	defer cut.Stop()
 
 	err := srv.Shutdown(ctx)
-	cancelRequests(server.ErrShuttingDown)
+	cancelRequests(router.ErrShuttingDown)
 	if err != nil {
 		log.Printf("shutdown: requests still running after %s; exiting anyway", limit)
 	}

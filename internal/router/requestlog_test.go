@@ -110,6 +110,10 @@ func TestEndReasonClassification(t *testing.T) {
 	defer cancelExpired()
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
+	base, stop := context.WithCancelCause(context.Background())
+	stop(ErrShuttingDown)
+	shutdown, cancelShutdown := context.WithCancel(base) // a request under the server's base context
+	defer cancelShutdown()
 	bErr := &schemas.BifrostError{Error: &schemas.ErrorField{Message: "boom"}}
 	cases := []struct {
 		name         string
@@ -120,6 +124,7 @@ func TestEndReasonClassification(t *testing.T) {
 		{"done", context.Background(), context.Background(), nil, EndDone},
 		{"client cancel wins over error", cancelled, cancelled, bErr, EndClientCancel},
 		{"deadline", expired, expired, bErr, EndDeadline},
+		{"shutdown is not the client's cancel", shutdown, shutdown, bErr, EndShutdown},
 		{"upstream error", context.Background(), context.Background(), bErr, EndUpstreamError},
 	}
 	for _, c := range cases {

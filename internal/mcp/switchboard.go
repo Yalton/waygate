@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -256,7 +257,9 @@ func (s *Switchboard) callUpstream(ctx context.Context, ns, method string, param
 		return nil, fmt.Errorf("unknown mcp namespace %q", ns)
 	}
 	res, err := entry.upstream.Call(ctx, method, params)
-	if obs != nil {
+	// A call the client (or a Waygate shutdown) cancelled says nothing about
+	// the upstream's health.
+	if obs != nil && (err == nil || !errors.Is(ctx.Err(), context.Canceled)) {
 		obs(ns, err)
 	}
 	return res, err

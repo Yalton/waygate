@@ -386,12 +386,13 @@ func streamOpenAIChat(ctx context.Context, w http.ResponseWriter, ch chan *schem
 	w.WriteHeader(http.StatusOK)
 
 	flusher, _ := w.(http.Flusher)
+	finished := false
 	for chunk := range ch {
 		if chunk == nil {
 			continue
 		}
 		if chunk.BifrostError != nil {
-			if shuttingDown(ctx) {
+			if cutShort(ctx, finished) {
 				break
 			}
 			errPayload, _ := json.Marshal(map[string]any{
@@ -407,6 +408,7 @@ func streamOpenAIChat(ctx context.Context, w http.ResponseWriter, ch chan *schem
 			break
 		}
 		if chunk.BifrostChatResponse != nil {
+			finished = finished || hasFinish(chunk.BifrostChatResponse)
 			b, err := json.Marshal(chunk.BifrostChatResponse)
 			if err == nil {
 				_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
@@ -416,7 +418,7 @@ func streamOpenAIChat(ctx context.Context, w http.ResponseWriter, ch chan *schem
 			}
 		}
 	}
-	if shuttingDown(ctx) {
+	if cutShort(ctx, finished) {
 		// Not a normal end: tell the client to retry rather than sending
 		// [DONE] after a cut-short answer.
 		writeStreamEvent(w, openAIShutdownEvent)
@@ -435,12 +437,13 @@ func streamAnthropicMessages(ctx context.Context, w http.ResponseWriter, ch chan
 	w.WriteHeader(http.StatusOK)
 
 	flusher, _ := w.(http.Flusher)
+	finished := false
 	for chunk := range ch {
 		if chunk == nil {
 			continue
 		}
 		if chunk.BifrostError != nil {
-			if shuttingDown(ctx) {
+			if cutShort(ctx, finished) {
 				break
 			}
 			_, _ = io.WriteString(w, anthropic.ToAnthropicChatStreamError(chunk.BifrostError))
@@ -450,6 +453,7 @@ func streamAnthropicMessages(ctx context.Context, w http.ResponseWriter, ch chan
 			break
 		}
 		if chunk.BifrostChatResponse != nil {
+			finished = finished || hasFinish(chunk.BifrostChatResponse)
 			if sse := anthropic.ToAnthropicChatStreamResponse(chunk.BifrostChatResponse); sse != "" {
 				_, _ = io.WriteString(w, sse)
 				if flusher != nil {
@@ -458,7 +462,7 @@ func streamAnthropicMessages(ctx context.Context, w http.ResponseWriter, ch chan
 			}
 		}
 	}
-	if shuttingDown(ctx) {
+	if cutShort(ctx, finished) {
 		writeStreamEvent(w, anthropicShutdownEvent)
 	}
 }

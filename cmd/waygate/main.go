@@ -200,7 +200,7 @@ func runServe(args []string) error {
 
 	srv := server.New(r, server.WithSwitchboard(sb), server.WithHealthTracker(tracker), server.WithStateStore(st))
 	// Every request context derives from requestCtx, so shutdown can cancel
-	// in-flight model calls with server.ErrShuttingDown.
+	// in-flight model calls with router.ErrShuttingDown.
 	requestCtx, cancelRequests := context.WithCancelCause(context.Background())
 	defer cancelRequests(nil)
 	httpServer := &http.Server{
