@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -307,5 +308,48 @@ func TestRelayStopsWhenCallerStopsReading(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatalf("router shutdown blocked: relay goroutine still holds its state")
+	}
+}
+
+// A call the client cancels is not the provider's failure: the health
+// observer must not record it, or every deploy's interrupted calls would count
+// toward a provider alert (waygate-6w3).
+func TestCancelledCallNotRecordedAsProviderFailure(t *testing.T) {
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started <- struct{}{}
+		<-release
+	}))
+	defer upstream.Close()
+	defer close(release)
+
+	r := streamRouter(t, upstream.URL)
+	var mu sync.Mutex
+	var failures []error
+	r.SetObserver(func(_ string, err error) {
+		if err != nil {
+			mu.Lock()
+			failures = append(failures, err)
+			mu.Unlock()
+		}
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _, _ = r.ChatCompletion(ctx, []byte(`{"model":"deep","messages":[{"role":"user","content":"hi"}]}`), nil)
+	}()
+	<-started
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("cancelled call did not return")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(failures) != 0 {
+		t.Fatalf("cancelled call recorded as provider failure: %v", failures)
 	}
 }

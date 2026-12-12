@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -198,7 +199,12 @@ func runServe(args []string) error {
 	tracker.StartProbes(ctx)
 
 	srv := server.New(r, server.WithSwitchboard(sb), server.WithHealthTracker(tracker), server.WithStateStore(st))
+	// Every request context derives from requestCtx, so shutdown can cancel
+	// in-flight model calls with router.ErrShuttingDown.
+	requestCtx, cancelRequests := context.WithCancelCause(context.Background())
+	defer cancelRequests(nil)
 	httpServer := &http.Server{
+		BaseContext:       func(net.Listener) context.Context { return requestCtx },
 		Addr:              cfg.Server.Listen,
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
@@ -219,9 +225,7 @@ func runServe(args []string) error {
 	select {
 	case <-ctx.Done():
 		log.Printf("shutting down waygate...")
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		return httpServer.Shutdown(shutdownCtx)
+		return gracefulShutdown(httpServer, cancelRequests, r, requestGrace, shutdownLimit)
 	case err := <-errCh:
 		return err
 	}
