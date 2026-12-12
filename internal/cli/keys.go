@@ -16,7 +16,7 @@ import (
 const keyUsage = `usage: waygate key <list|show|grant|revoke|set|reset> [flags]
   list                                   every key with its roles, namespaces and tools
   show   <name>                          one key
-  grant  <name> <namespace>...           add MCP namespaces to the key
+  grant  <name> <namespace>...           add MCP namespaces to the key (spaces or commas)
   revoke <name> <namespace>...           remove MCP namespaces from the key
   set    <name> [--namespaces a,b] [--tools ns__tool,...]   replace the lists ("*" for all)
   reset  <name>                          drop runtime changes; waygate.yaml applies again
@@ -86,7 +86,11 @@ func RunKeyCommand(args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		next, err := editNamespaces(k.AllowedNamespaces, pos[1:], sub == "grant")
+		names := namespaceArgs(pos[1:])
+		if len(names) == 0 {
+			return errors.New(keyUsage)
+		}
+		next, err := editNamespaces(k.AllowedNamespaces, names, sub == "grant")
 		if err != nil {
 			return fmt.Errorf("key %q: %w", k.Name, err)
 		}
@@ -224,6 +228,16 @@ func writeJSONOut(out io.Writer, v any) error {
 	enc := json.NewEncoder(out)
 	enc.SetIndent("", "  ")
 	return enc.Encode(v)
+}
+
+// namespaceArgs accepts namespaces as separate arguments, comma-separated,
+// or both: "grant k a,b c" names a, b and c.
+func namespaceArgs(args []string) []string {
+	var out []string
+	for _, a := range args {
+		out = append(out, splitList(a)...)
+	}
+	return out
 }
 
 func splitList(s string) []string {
