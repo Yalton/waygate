@@ -51,9 +51,15 @@ func TestHelperMCPStdioProcess(t *testing.T) {
 				Arguments map[string]any `json:"arguments"`
 			}
 			_ = json.Unmarshal(req.Params, &p)
+			text := fmt.Sprintf("stdio:%s:%v", p.Name, p.Arguments["msg"])
+			if p.Name == "getenv" {
+				name, _ := p.Arguments["msg"].(string)
+				v, ok := os.LookupEnv(name)
+				text = fmt.Sprintf("env:%s:%t:%s", name, ok, v)
+			}
 			result = map[string]any{
 				"content": []map[string]any{
-					{"type": "text", "text": fmt.Sprintf("stdio:%s:%v", p.Name, p.Arguments["msg"])},
+					{"type": "text", "text": text},
 				},
 			}
 		}

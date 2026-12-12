@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
 	"sync"
 	"sync/atomic"
@@ -75,13 +74,7 @@ func (u *StdioUpstream) ensureStarted(ctx context.Context) error {
 	}
 
 	cmd := exec.Command(u.cfg.Command, u.cfg.Args...)
-	if len(u.cfg.Env) > 0 {
-		env := append([]string{}, os.Environ()...)
-		for k, v := range u.cfg.Env {
-			env = append(env, k+"="+v)
-		}
-		cmd.Env = env
-	}
+	cmd.Env = config.StdioProcessEnv(nil, u.cfg.Env)
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
