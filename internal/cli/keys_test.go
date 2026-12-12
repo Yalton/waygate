@@ -35,3 +35,14 @@ func TestEditNamespaces(t *testing.T) {
 		}
 	}
 }
+
+func TestNamespaceArgsSplitsCommas(t *testing.T) {
+	got := namespaceArgs([]string{"agora,forgejo_write", " github ", "a,,b,"})
+	want := []string{"agora", "forgejo_write", "github", "a", "b"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("namespaceArgs = %q, want %q", got, want)
+	}
+	if len(namespaceArgs([]string{",", " "})) != 0 {
+		t.Fatalf("blank arguments should give no namespaces")
+	}
+}
