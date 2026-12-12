@@ -15,6 +15,10 @@ services:
     env_file:
       - path: .env
         required: false
+      # Optional: GITHUB_PERSONAL_ACCESS_TOKEN for the hosted GitHub MCP
+      # server. Kept apart from .env so a setup script can write it alone.
+      - path: github-mcp.env
+        required: false
     environment:
       WAYGATE_STATE_FILE: /data/waygate-state.json
     ports:

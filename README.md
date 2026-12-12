@@ -29,6 +29,15 @@ waygate mcp test docs
 waygate mcp list
 ```
 
+To add GitHub's hosted MCP server, put `GITHUB_PERSONAL_ACCESS_TOKEN=<token>` in `github-mcp.env` next to `compose.yaml` (mode 0600; Compose loads it when it exists), recreate the container, then register it with a reference rather than the token:
+
+```bash
+waygate mcp add github https://api.githubcopilot.com/mcp/ \
+  --bearer '${GITHUB_PERSONAL_ACCESS_TOKEN}' \
+  --header 'X-MCP-Toolsets=repos,issues,pull_requests,actions' \
+  --description "GitHub (hosted MCP)"
+```
+
 ## Change what a key can reach
 
 Keys and their secrets live in `waygate.yaml`. Which MCP namespaces and tools a key may reach can change at runtime, persists in the state file and needs no restart:

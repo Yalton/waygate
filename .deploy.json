@@ -2,6 +2,7 @@
   "target": "ancillabox",
   "config_files": [
     "waygate.yaml",
-    ".env"
+    ".env",
+    "github-mcp.env"
   ]
 }
