@@ -16,10 +16,10 @@ import (
 	"github.com/waygate-ai/waygate/internal/mcp"
 )
 
-//go:embed templates/index.html
+//go:embed templates/index.html templates/keys.html
 var templateFS embed.FS
 
-var indexTmpl = template.Must(template.ParseFS(templateFS, "templates/index.html"))
+var indexTmpl = template.Must(template.ParseFS(templateFS, "templates/index.html", "templates/keys.html"))
 
 //go:embed static/favicon.ico static/logo.png
 var staticFS embed.FS
@@ -81,6 +81,19 @@ type MCPRow struct {
 	Disabled bool
 }
 
+// KeyRow is one virtual key in the Keys panel. It never carries the key
+// secret. Empty lists mean "all" (the waygate.yaml default).
+type KeyRow struct {
+	Name       string   `json:"name"`
+	Roles      []string `json:"allowed_roles"`
+	Namespaces []string `json:"allowed_namespaces"`
+	Tools      []string `json:"allowed_tools"`
+	Overridden []string `json:"overridden"`
+	// NoRoles is true when allowed_roles names no configured role (for
+	// example [disabled]), so the key cannot call any model.
+	NoRoles bool `json:"no_roles"`
+}
+
 // PageData holds the view model rendered into templates/index.html.
 type PageData struct {
 	GeneratedAt  string
@@ -94,6 +107,8 @@ type PageData struct {
 	Providers     []ProviderRow
 	ProviderNames []string
 	Namespaces    []MCPRow
+	Keys          []KeyRow
+	KeysEditable  bool
 	Health        []health.UpstreamStatus
 	TotalTools    int
 	FiringCount   int
@@ -107,6 +122,9 @@ type DataProvider struct {
 	Health       *health.Tracker
 	AdminEnabled func() bool
 	IsAdmin      func(*http.Request) bool
+	// Keys lists the virtual keys without their secrets. When nil the page
+	// has no Keys panel (no state store to save changes in).
+	Keys func() []config.KeyView
 }
 
 // Handler returns an http.Handler serving the Waygate operator UI.
@@ -166,41 +184,7 @@ func BuildPageData(r *http.Request, dp DataProvider) PageData {
 			})
 		}
 
-		roleNames := make([]string, 0, len(cfg.Roles))
-		for name := range cfg.Roles {
-			roleNames = append(roleNames, name)
-		}
-		sort.Strings(roleNames)
-		for _, name := range roleNames {
-			rc := cfg.Roles[name]
-			fbSummary := "fail-fast"
-			if rc.AllowFallbackEnabled() {
-				if len(rc.Fallbacks) == 0 {
-					fbSummary = "none configured"
-				} else {
-					parts := make([]string, 0, len(rc.Fallbacks))
-					for _, fb := range rc.Fallbacks {
-						parts = append(parts, fmt.Sprintf("%s/%s", fb.Provider, fb.Model))
-					}
-					fbSummary = strings.Join(parts, " -> ")
-				}
-			}
-			paramsJSON := ""
-			if len(rc.Params) > 0 {
-				if b, err := json.Marshal(rc.Params); err == nil {
-					paramsJSON = string(b)
-				}
-			}
-			data.Roles = append(data.Roles, RoleRow{
-				Name:            name,
-				Provider:        rc.Provider,
-				Model:           rc.Model,
-				AllowFallback:   rc.AllowFallbackEnabled(),
-				FallbackSummary: fbSummary,
-				ParamsJSON:      paramsJSON,
-				Description:     rc.Description,
-			})
-		}
+		data.Roles = roleRows(cfg.Roles)
 	}
 
 	catalogByNS := make(map[string]mcp.NamespaceCatalog)
@@ -263,6 +247,15 @@ func BuildPageData(r *http.Request, dp DataProvider) PageData {
 		data.Namespaces = append(data.Namespaces, row)
 	}
 
+	if dp.Keys != nil {
+		data.KeysEditable = true
+		var roles map[string]config.RoleConfig
+		if cfg != nil {
+			roles = cfg.Roles
+		}
+		data.Keys = keyRows(dp.Keys(), roles)
+	}
+
 	if dp.Health != nil {
 		data.Health = dp.Health.Snapshot()
 		for _, h := range data.Health {
@@ -273,4 +266,77 @@ func BuildPageData(r *http.Request, dp DataProvider) PageData {
 	}
 
 	return data
+}
+
+// keyRows turns the store's secret-free key views into Keys panel rows.
+func keyRows(views []config.KeyView, roles map[string]config.RoleConfig) []KeyRow {
+	rows := make([]KeyRow, 0, len(views))
+	for _, v := range views {
+		noRoles := len(v.AllowedRoles) > 0
+		for _, r := range v.AllowedRoles {
+			if _, ok := roles[r]; ok || r == "*" {
+				noRoles = false
+			}
+		}
+		rows = append(rows, KeyRow{
+			Name:       v.Name,
+			Roles:      v.AllowedRoles,
+			Namespaces: sortedCopy(v.AllowedNamespaces),
+			Tools:      sortedCopy(v.AllowedTools),
+			Overridden: v.Overridden,
+			NoRoles:    noRoles,
+		})
+	}
+	return rows
+}
+
+// roleRows builds the Model Roles table rows, sorted by role name.
+func roleRows(roles map[string]config.RoleConfig) []RoleRow {
+	var rows []RoleRow
+	roleNames := make([]string, 0, len(roles))
+	for name := range roles {
+		roleNames = append(roleNames, name)
+	}
+	sort.Strings(roleNames)
+	for _, name := range roleNames {
+		rc := roles[name]
+		fbSummary := "fail-fast"
+		if rc.AllowFallbackEnabled() {
+			if len(rc.Fallbacks) == 0 {
+				fbSummary = "none configured"
+			} else {
+				parts := make([]string, 0, len(rc.Fallbacks))
+				for _, fb := range rc.Fallbacks {
+					parts = append(parts, fmt.Sprintf("%s/%s", fb.Provider, fb.Model))
+				}
+				fbSummary = strings.Join(parts, " -> ")
+			}
+		}
+		paramsJSON := ""
+		if len(rc.Params) > 0 {
+			if b, err := json.Marshal(rc.Params); err == nil {
+				paramsJSON = string(b)
+			}
+		}
+		rows = append(rows, RoleRow{
+			Name:            name,
+			Provider:        rc.Provider,
+			Model:           rc.Model,
+			AllowFallback:   rc.AllowFallbackEnabled(),
+			FallbackSummary: fbSummary,
+			ParamsJSON:      paramsJSON,
+			Description:     rc.Description,
+		})
+	}
+	return rows
+}
+
+// sortedCopy returns list sorted, leaving the caller's slice untouched.
+func sortedCopy(list []string) []string {
+	if list == nil {
+		return nil
+	}
+	out := append([]string(nil), list...)
+	sort.Strings(out)
+	return out
 }

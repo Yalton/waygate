@@ -1,0 +1,178 @@
+{{/* Virtual Keys panel: scope table, edit dialog and its script. Included by index.html. */}}
+{{ define "scope-list" }}{{ if or (not .) (and (eq (len .) 1) (eq (index . 0) "*")) }}<span class="scope-all">all</span>{{ else }}{{ range . }}<code>{{ . }}</code> {{ end }}{{ end }}{{ end }}
+
+{{ define "keys-panel" }}
+    {{ if .KeysEditable }}
+    <section>
+      <div class="section-head">
+        <h2>Virtual Keys</h2>
+      </div>
+      {{ if .Keys }}
+      <div class="table-wrap">
+      <table class="keys-table">
+        <thead>
+          <tr>
+            <th>Key</th>
+            <th>Model roles</th>
+            <th>Namespaces</th>
+            <th>Tools (narrows namespaces)</th>
+            <th>Source</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{ range .Keys }}
+          <tr>
+            <td data-label="Key"><code>{{ .Name }}</code></td>
+            <td data-label="Model roles" class="scope-list">{{ if .NoRoles }}<span class="scope-all">none</span>{{ else }}<div>{{ template "scope-list" .Roles }}</div>{{ end }}</td>
+            <td data-label="Namespaces" class="scope-list"><div>{{ template "scope-list" .Namespaces }}</div></td>
+            <td data-label="Tools" class="scope-list"><div>{{ template "scope-list" .Tools }}</div></td>
+            <td data-label="Source">{{ if .Overridden }}<span class="badge badge-degraded">changed at runtime</span>{{ else }}<span class="badge badge-unknown">waygate.yaml</span>{{ end }}</td>
+            <td class="actions">
+              <div class="actions-row">
+                <button class="secondary sm" data-key="{{ .Name }}" onclick="openKeyModal(this.dataset.key)">Edit</button>
+                {{ if .Overridden }}<button class="danger sm" data-key="{{ .Name }}" title="Discard the runtime change and use waygate.yaml again" onclick="resetKey(this.dataset.key)">Reset to yaml</button>{{ end }}
+              </div>
+            </td>
+          </tr>
+          {{ end }}
+        </tbody>
+      </table>
+      </div>
+      <p class="keys-note">Secrets and model roles come from waygate.yaml. Namespace and tool changes apply at once and are kept in the state file; <strong>Reset to yaml</strong> discards them.</p>
+      {{ else }}
+      <p class="empty">No virtual keys configured.</p>
+      {{ end }}
+    </section>
+    {{ end }}
+{{ end }}
+
+{{ define "keys-modal" }}
+  <!-- Key Modal -->
+  <div id="key-modal" class="modal-backdrop">
+    <div class="modal">
+      <h3 id="key-modal-title">Edit Key</h3>
+      <div class="field">
+        <label>Model roles</label>
+        <div id="key-roles" class="scope-list"></div>
+        <div class="field-hint">Roles are set in waygate.yaml and are not changed here.</div>
+      </div>
+      <div class="field">
+        <label>Namespaces</label>
+        <label class="checkbox-row"><input id="key-ns-all" type="checkbox" onchange="syncKeyAll()"> All namespaces, including ones added later</label>
+        <div id="key-ns-grid" class="ns-grid"></div>
+      </div>
+      <div class="field">
+        <label>Tools</label>
+        <input id="key-tools" type="text" placeholder="blank = every tool in the allowed namespaces">
+        <div class="field-hint">Comma-separated <code>ns__tool</code>, <code>ns__*</code> or <code>*</code>. A key reaches a tool only when both its namespace and the tool are allowed. Leave blank for every tool in the chosen namespaces.</div>
+      </div>
+      <div class="modal-footer">
+        <button class="secondary" type="button" onclick="closeModal('key-modal')">Cancel</button>
+        <button type="button" onclick="saveKey()">Save</button>
+      </div>
+    </div>
+  </div>
+{{ end }}
+
+{{ define "keys-script" }}
+    // --- Keys ---
+    const KEYS = {{ .Keys }} || [];
+    const KEY_NAMESPACES = [{{ range .Namespaces }}{{ .Namespace }},{{ end }}];
+    let editingKey = null;
+
+    function isAll(list) {
+      return !list || list.length === 0 || list.includes('*');
+    }
+
+    function sameList(a, b) {
+      const x = [...(a || [])].sort(), y = [...(b || [])].sort();
+      return x.length === y.length && x.every((v, i) => v === y[i]);
+    }
+
+    function syncKeyAll() {
+      const all = document.getElementById('key-ns-all').checked;
+      document.getElementById('key-ns-grid').classList.toggle('off', all);
+    }
+
+    function openKeyModal(name) {
+      const key = KEYS.find(k => k.name === name);
+      if (!key) return showToast('Unknown key ' + name, true);
+      editingKey = key;
+      document.getElementById('key-modal-title').textContent = 'Edit Key: ' + name;
+      const rolesEl = document.getElementById('key-roles');
+      rolesEl.replaceChildren();
+      if (key.no_roles) {
+        const none = document.createElement('span');
+        none.className = 'scope-all';
+        none.textContent = 'none (cannot call models)';
+        rolesEl.append(none);
+      } else if (isAll(key.allowed_roles)) {
+        const all = document.createElement('span');
+        all.className = 'scope-all';
+        all.textContent = 'all';
+        rolesEl.append(all);
+      } else {
+        for (const r of key.allowed_roles) {
+          const code = document.createElement('code');
+          code.textContent = r;
+          rolesEl.append(code, ' ');
+        }
+      }
+      const current = key.allowed_namespaces || [];
+      const names = [...new Set([...KEY_NAMESPACES, ...current.filter(n => n !== '*')])].sort();
+      const grid = document.getElementById('key-ns-grid');
+      grid.replaceChildren();
+      for (const ns of names) {
+        const label = document.createElement('label');
+        label.className = 'checkbox-row';
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.value = ns;
+        box.checked = current.includes(ns);
+        const code = document.createElement('code');
+        code.textContent = ns;
+        label.append(box, code);
+        grid.append(label);
+      }
+      document.getElementById('key-ns-all').checked = isAll(current);
+      syncKeyAll();
+      const tools = key.allowed_tools || [];
+      document.getElementById('key-tools').value = isAll(tools) ? '' : tools.join(', ');
+      document.getElementById('key-modal').classList.add('open');
+    }
+
+    async function saveKey() {
+      const key = editingKey;
+      if (!key) return;
+      let namespaces = ['*'];
+      if (!document.getElementById('key-ns-all').checked) {
+        namespaces = [...document.querySelectorAll('#key-ns-grid input:checked')].map(b => b.value);
+        if (namespaces.length === 0) return showToast('Pick at least one namespace, or All', true);
+      }
+      const rawTools = document.getElementById('key-tools').value.split(',').map(t => t.trim()).filter(Boolean);
+      const tools = rawTools.length ? rawTools : ['*'];
+      const payload = {};
+      const nsChanged = isAll(namespaces) ? !isAll(key.allowed_namespaces) : !sameList(namespaces, key.allowed_namespaces);
+      const toolsChanged = isAll(tools) ? !isAll(key.allowed_tools) : !sameList(tools, key.allowed_tools);
+      if (nsChanged) payload.allowed_namespaces = namespaces;
+      if (toolsChanged) payload.allowed_tools = tools;
+      if (!nsChanged && !toolsChanged) return closeModal('key-modal');
+      try {
+        await api('PUT', '/api/v1/admin/keys/' + encodeURIComponent(key.name), payload);
+        location.reload();
+      } catch (err) {
+        showToast('Save failed: ' + err.message, true);
+      }
+    }
+
+    async function resetKey(name) {
+      if (!confirm('Reset key "' + name + '" to its waygate.yaml namespaces and tools?')) return;
+      try {
+        await api('DELETE', '/api/v1/admin/keys/' + encodeURIComponent(name) + '/override');
+        location.reload();
+      } catch (err) {
+        showToast('Reset failed: ' + err.message, true);
+      }
+    }
+{{ end }}
