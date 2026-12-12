@@ -73,6 +73,8 @@
       margin-bottom: 12px;
     }
     h2 { margin: 0; font-size: 1.1rem; color: var(--accent); }
+    /* Wide tables scroll inside their card instead of widening the page. */
+    .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: thin; scrollbar-color: #475569 transparent; }
     table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
     th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
     th { color: var(--muted); font-weight: 600; font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.04em; }
@@ -179,6 +181,32 @@
       width: 100%;
     }
     .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    /* Grid cells may shrink below their content so selects and inputs fit narrow screens. */
+    .field-row > *, .kv-row > * { min-width: 0; }
+    .kv-row input { width: 100%; }
+    @media (max-width: 480px) {
+      body { padding: 14px; }
+      .field-row { grid-template-columns: 1fr; }
+      /* Each table row becomes a stacked card of label/value lines, so no
+         column hides off-screen. Labels come from each cell's data-label. */
+      .table-wrap table, .table-wrap tbody, .table-wrap tr, .table-wrap td { display: block; width: 100%; }
+      .table-wrap thead { display: none; }
+      .table-wrap tr { border-bottom: 1px solid var(--border); padding: 8px 0; }
+      .table-wrap tr:last-child { border-bottom: none; }
+      .table-wrap td { border-bottom: none; padding: 3px 0; display: flex; gap: 10px; align-items: baseline; overflow-wrap: anywhere; }
+      .table-wrap td::before {
+        content: attr(data-label);
+        flex: 0 0 96px;
+        color: var(--muted);
+        font-size: 0.72rem;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+      .table-wrap td > * { min-width: 0; overflow-wrap: anywhere; }
+      .table-wrap td.actions { width: 100%; padding-top: 6px; }
+      .table-wrap td .badge { flex: none; overflow-wrap: normal; }
+    }
     .checkbox-row { display: flex; align-items: center; gap: 8px; font-size: 0.86rem; margin-top: 6px; }
     .kv-rows { display: flex; flex-direction: column; gap: 6px; }
     .kv-row { display: grid; grid-template-columns: 1fr 1.4fr auto; gap: 6px; }
@@ -264,6 +292,7 @@
         {{ end }}
       </div>
       {{ if .Namespaces }}
+      <div class="table-wrap">
       <table>
         <thead>
           <tr>
@@ -272,19 +301,19 @@
             <th>Endpoint</th>
             <th>Tools</th>
             <th>Status</th>
-            {{ if .IsAdmin }}<th>Actions</th>{{ end }}
+            {{ if .IsAdmin }}<th class="actions">Actions</th>{{ end }}
           </tr>
         </thead>
         <tbody>
           {{ range .Namespaces }}
           <tr>
-            <td><code>{{ .Namespace }}</code></td>
-            <td><code>{{ .Transport }}</code></td>
-            <td><code>{{ .Endpoint }}</code>{{ if .HasAuthHeader }} <span class="badge badge-unknown">auth ••••••••</span>{{ end }}</td>
-            <td>{{ .ToolCount }}</td>
-            <td>{{ if .Disabled }}<span class="badge badge-unknown">disabled</span>{{ else if .LastError }}<span class="badge badge-firing">error</span> <code>{{ .LastError }}</code>{{ else }}<span class="badge badge-healthy">ok</span>{{ end }}</td>
+            <td data-label="Namespace"><code>{{ .Namespace }}</code></td>
+            <td data-label="Transport"><code>{{ .Transport }}</code></td>
+            <td data-label="Endpoint"><code>{{ .Endpoint }}</code>{{ if .HasAuthHeader }} <span class="badge badge-unknown">auth ••••••••</span>{{ end }}</td>
+            <td data-label="Tools">{{ .ToolCount }}</td>
+            <td data-label="Status">{{ if .Disabled }}<span class="badge badge-unknown">disabled</span>{{ else if .LastError }}<span class="badge badge-firing">error</span> <code>{{ .LastError }}</code>{{ else }}<span class="badge badge-healthy">ok</span>{{ end }}</td>
             {{ if $.IsAdmin }}
-            <td class="actions">
+            <td data-label="Actions" class="actions">
               <div class="actions-row">
                 <button class="secondary sm" onclick="testSavedMCP('{{ .Namespace }}')">Test</button>
                 <button class="secondary sm" onclick="openMCPModal('{{ .Namespace }}')">Edit</button>
@@ -296,6 +325,7 @@
           {{ end }}
         </tbody>
       </table>
+      </div>
       {{ else }}
       <p class="empty">No MCP upstream servers configured.</p>
       {{ end }}
@@ -309,6 +339,7 @@
         {{ end }}
       </div>
       {{ if .Roles }}
+      <div class="table-wrap">
       <table>
         <thead>
           <tr>
@@ -316,18 +347,18 @@
             <th>Primary Target</th>
             <th>Fallback Policy</th>
             <th>Description</th>
-            {{ if .IsAdmin }}<th>Actions</th>{{ end }}
+            {{ if .IsAdmin }}<th class="actions">Actions</th>{{ end }}
           </tr>
         </thead>
         <tbody>
           {{ range .Roles }}
           <tr>
-            <td><code>{{ .Name }}</code></td>
-            <td><code>{{ .Provider }}/{{ .Model }}</code></td>
-            <td>{{ .FallbackSummary }}</td>
-            <td>{{ .Description }}</td>
+            <td data-label="Role"><code>{{ .Name }}</code></td>
+            <td data-label="Primary Target"><code>{{ .Provider }}/{{ .Model }}</code></td>
+            <td data-label="Fallback Policy">{{ .FallbackSummary }}</td>
+            <td data-label="Description">{{ .Description }}</td>
             {{ if $.IsAdmin }}
-            <td class="actions">
+            <td data-label="Actions" class="actions">
               <div class="actions-row">
                 <button class="secondary sm" onclick="openRoleModal('{{ .Name }}','{{ .Provider }}','{{ .Model }}',{{ .AllowFallback }},'{{ .Description }}','{{ .ParamsJSON }}')">Edit</button>
                 <button class="danger sm" onclick="deleteRole('{{ .Name }}')">Delete</button>
@@ -338,6 +369,7 @@
           {{ end }}
         </tbody>
       </table>
+      </div>
       {{ else }}
       <p class="empty">No model roles configured.</p>
       {{ end }}
@@ -351,6 +383,7 @@
         {{ end }}
       </div>
       {{ if .Providers }}
+      <div class="table-wrap">
       <table>
         <thead>
           <tr>
@@ -358,18 +391,18 @@
             <th>Type</th>
             <th>Base URL</th>
             <th>Auth</th>
-            {{ if .IsAdmin }}<th>Actions</th>{{ end }}
+            {{ if .IsAdmin }}<th class="actions">Actions</th>{{ end }}
           </tr>
         </thead>
         <tbody>
           {{ range .Providers }}
           <tr>
-            <td><code>{{ .Name }}</code></td>
-            <td><code>{{ .Type }}</code></td>
-            <td><code>{{ if .BaseURL }}{{ .BaseURL }}{{ else }}(default){{ end }}</code></td>
-            <td>{{ if .Keyless }}<span class="badge badge-unknown">keyless</span>{{ else if .HasAPIKey }}<code>••••••••</code>{{ else }}<span class="badge badge-degraded">unset</span>{{ end }}</td>
+            <td data-label="Provider"><code>{{ .Name }}</code></td>
+            <td data-label="Type"><code>{{ .Type }}</code></td>
+            <td data-label="Base URL"><code>{{ if .BaseURL }}{{ .BaseURL }}{{ else }}(default){{ end }}</code></td>
+            <td data-label="Auth">{{ if .Keyless }}<span class="badge badge-unknown">keyless</span>{{ else if .HasAPIKey }}<code>••••••••</code>{{ else }}<span class="badge badge-degraded">unset</span>{{ end }}</td>
             {{ if $.IsAdmin }}
-            <td class="actions">
+            <td data-label="Actions" class="actions">
               <div class="actions-row">
                 <button class="secondary sm" onclick="openProviderModal('{{ .Name }}','{{ .Type }}','{{ .BaseURL }}',{{ .Keyless }},{{ .HasAPIKey }},'{{ .PriorityHeader }}')">Edit</button>
                 <button class="danger sm" onclick="deleteProvider('{{ .Name }}')">Delete</button>
@@ -380,6 +413,7 @@
           {{ end }}
         </tbody>
       </table>
+      </div>
       {{ else }}
       <p class="empty">No model providers configured.</p>
       {{ end }}
@@ -390,6 +424,7 @@
         <h2>Upstream Health</h2>
       </div>
       {{ if .Health }}
+      <div class="table-wrap">
       <table>
         <thead>
           <tr>
@@ -405,17 +440,18 @@
         <tbody>
           {{ range .Health }}
           <tr>
-            <td><code>{{ .Kind }}</code></td>
-            <td><code>{{ .Name }}</code></td>
-            <td><span class="badge badge-{{ .State }}">{{ .State }}</span></td>
-            <td>{{ .WindowFailures }} / {{ .WindowTotal }}</td>
-            <td>{{ .ConsecutiveFailures }}</td>
-            <td>{{ .TotalCalls }}</td>
-            <td>{{ if .LastError }}<code>{{ .LastError }}</code>{{ else }}—{{ end }}</td>
+            <td data-label="Kind"><code>{{ .Kind }}</code></td>
+            <td data-label="Upstream"><code>{{ .Name }}</code></td>
+            <td data-label="State"><span class="badge badge-{{ .State }}">{{ .State }}</span></td>
+            <td data-label="Window Failures">{{ .WindowFailures }} / {{ .WindowTotal }}</td>
+            <td data-label="Consecutive Failures">{{ .ConsecutiveFailures }}</td>
+            <td data-label="Total Calls">{{ .TotalCalls }}</td>
+            <td data-label="Last Error">{{ if .LastError }}<code>{{ .LastError }}</code>{{ else }}—{{ end }}</td>
           </tr>
           {{ end }}
         </tbody>
       </table>
+      </div>
       {{ else }}
       <p class="empty">No upstream health records yet.</p>
       {{ end }}
