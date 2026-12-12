@@ -112,6 +112,8 @@ func (s *Server) registerAdminRoutes() {
 	s.mux.HandleFunc("GET /api/v1/admin/providers/{provider}", s.handleAdminGetProvider)
 	s.mux.HandleFunc("PUT /api/v1/admin/providers/{provider}", s.handleAdminPutProvider)
 	s.mux.HandleFunc("DELETE /api/v1/admin/providers/{provider}", s.handleAdminDeleteProvider)
+
+	s.registerAdminKeyRoutes()
 }
 
 func (s *Server) handleUILogin(w http.ResponseWriter, r *http.Request) {

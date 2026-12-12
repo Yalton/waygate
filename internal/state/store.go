@@ -21,6 +21,9 @@ type Overlay struct {
 	DeletedRoles     map[string]bool                   `json:"deleted_roles,omitempty"`
 	MCPServers       map[string]config.MCPServerConfig `json:"mcp_servers,omitempty"`
 	DeletedMCPs      map[string]bool                   `json:"deleted_mcps,omitempty"`
+	// KeyScopes overrides the namespace and tool scope of virtual keys named
+	// in the seed config. Key secrets stay in waygate.yaml and the environment.
+	KeyScopes map[string]config.KeyScope `json:"key_scopes,omitempty"`
 }
 
 func (o *Overlay) initMaps() {
@@ -42,6 +45,9 @@ func (o *Overlay) initMaps() {
 	if o.DeletedMCPs == nil {
 		o.DeletedMCPs = make(map[string]bool)
 	}
+	if o.KeyScopes == nil {
+		o.KeyScopes = make(map[string]config.KeyScope)
+	}
 }
 
 func (o Overlay) clone() Overlay {
@@ -52,6 +58,7 @@ func (o Overlay) clone() Overlay {
 		DeletedRoles:     make(map[string]bool, len(o.DeletedRoles)),
 		MCPServers:       make(map[string]config.MCPServerConfig, len(o.MCPServers)),
 		DeletedMCPs:      make(map[string]bool, len(o.DeletedMCPs)),
+		KeyScopes:        make(map[string]config.KeyScope, len(o.KeyScopes)),
 	}
 	for k, v := range o.Providers {
 		out.Providers[k] = v
@@ -70,6 +77,9 @@ func (o Overlay) clone() Overlay {
 	}
 	for k, v := range o.DeletedMCPs {
 		out.DeletedMCPs[k] = v
+	}
+	for k, v := range o.KeyScopes {
+		out.KeyScopes[k] = v.Clone()
 	}
 	return out
 }
@@ -132,26 +142,55 @@ func (s *Store) EffectiveConfig() *config.Config {
 
 func (s *Store) buildEffectiveLocked(ov Overlay) *config.Config {
 	eff := s.seed.Clone()
-	for name := range ov.DeletedProviders {
-		delete(eff.Providers, name)
-	}
-	for name, p := range ov.Providers {
-		eff.Providers[name] = config.ExpandProviderEnv(p, s.lookupEnv)
-	}
-	for name := range ov.DeletedRoles {
-		delete(eff.Roles, name)
-	}
-	for name, r := range ov.Roles {
-		eff.Roles[name] = r
-	}
-	for ns := range ov.DeletedMCPs {
-		delete(eff.MCP.Servers, ns)
-	}
-	for ns, srv := range ov.MCPServers {
-		eff.MCP.Servers[ns] = config.ExpandMCPServerEnv(srv, s.lookupEnv)
-	}
+	applyOverlay(eff, ov, func(p config.ProviderConfig) config.ProviderConfig {
+		return config.ExpandProviderEnv(p, s.lookupEnv)
+	}, func(srv config.MCPServerConfig) config.MCPServerConfig {
+		return config.ExpandMCPServerEnv(srv, s.lookupEnv)
+	})
 	eff.ApplyDefaults()
 	return eff
+}
+
+// applyOverlay layers ov onto cfg in place. expandProvider and expandMCP run
+// on each overlay entry before it is stored (env expansion for the live
+// config, identity for an export). Key scopes for key names that are not in
+// cfg are skipped, so removing a key from waygate.yaml never stops startup.
+func applyOverlay(cfg *config.Config, ov Overlay,
+	expandProvider func(config.ProviderConfig) config.ProviderConfig,
+	expandMCP func(config.MCPServerConfig) config.MCPServerConfig,
+) {
+	if cfg.Providers == nil {
+		cfg.Providers = make(map[string]config.ProviderConfig)
+	}
+	if cfg.Roles == nil {
+		cfg.Roles = make(map[string]config.RoleConfig)
+	}
+	if cfg.MCP.Servers == nil {
+		cfg.MCP.Servers = make(map[string]config.MCPServerConfig)
+	}
+	for name := range ov.DeletedProviders {
+		delete(cfg.Providers, name)
+	}
+	for name, p := range ov.Providers {
+		cfg.Providers[name] = expandProvider(p)
+	}
+	for name := range ov.DeletedRoles {
+		delete(cfg.Roles, name)
+	}
+	for name, r := range ov.Roles {
+		cfg.Roles[name] = r
+	}
+	for ns := range ov.DeletedMCPs {
+		delete(cfg.MCP.Servers, ns)
+	}
+	for ns, srv := range ov.MCPServers {
+		cfg.MCP.Servers[ns] = expandMCP(srv)
+	}
+	for i, vk := range cfg.Auth.VirtualKeys {
+		if scope, ok := ov.KeyScopes[vk.Name]; ok {
+			cfg.Auth.VirtualKeys[i] = scope.ApplyTo(vk)
+		}
+	}
 }
 
 func (s *Store) currentRawProviderLocked(name string) (config.ProviderConfig, bool) {
