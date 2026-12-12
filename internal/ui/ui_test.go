@@ -136,8 +136,8 @@ func TestDisabledMCPShowsDisabledBadge(t *testing.T) {
 	body := rec.Body.String()
 	row := body[strings.Index(body, "<code>parked</code>"):]
 	row = row[:strings.Index(row, "</tr>")]
-	if !strings.Contains(row, ">disabled</span>") || strings.Contains(row, ">ok</span>") {
-		t.Fatalf("expected a disabled badge and no ok badge for a disabled server, row: %s", row)
+	if !strings.Contains(row, ">disabled</span>") || strings.Contains(row, ">loaded</span>") {
+		t.Fatalf("expected a disabled badge and no loaded badge for a disabled server, row: %s", row)
 	}
 }
 
@@ -254,5 +254,35 @@ func TestKeysPanelListsScopesWithoutSecrets(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ui", nil))
 	if strings.Contains(rec.Body.String(), "Virtual Keys") {
 		t.Errorf("keys panel shown without a state store")
+	}
+}
+
+// The MCP Switchboard and Upstream Health tables measure different things
+// (tool-list load vs recent calls), so their columns must say which.
+func TestStatusColumnsSayWhatTheyMeasure(t *testing.T) {
+	cfg := &config.Config{MCP: config.MCPConfig{Servers: map[string]config.MCPServerConfig{
+		"down": {Transport: "http", URL: "http://127.0.0.1:9/mcp"},
+	}}}
+	sb := mcp.NewSwitchboard(cfg.MCP)
+	defer sb.Close()
+	tr := health.NewTracker(config.HealthConfig{WindowSize: 10, FailureThreshold: 2}, nil)
+	tr.Record("mcp", "down", errors.New("connection refused"))
+	h := Handler(DataProvider{
+		Config:       cfg,
+		Switchboard:  sb,
+		Health:       tr,
+		AdminEnabled: func() bool { return true },
+		IsAdmin:      func(*http.Request) bool { return true },
+	})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ui", nil))
+	body := rec.Body.String()
+	for _, want := range []string{"<th>Tool list</th>", `data-label="Tool list"`, "<th>Recent calls</th>", `data-label="Recent calls"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page is missing %q", want)
+		}
+	}
+	if strings.Contains(body, "<th>Status</th>") || strings.Contains(body, "<th>State</th>") {
+		t.Error("ambiguous Status/State column header is back")
 	}
 }
