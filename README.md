@@ -48,6 +48,8 @@ waygate mcp add github https://api.githubcopilot.com/mcp/ \
   --description "GitHub (hosted MCP)"
 ```
 
+Tokens for other MCP upstreams go in `mcp-secrets.env` the same way: one `NAME=value` per line, mode 0600, registered as `--bearer '${NAME}'`.
+
 ## Change what a key can reach
 
 Keys and their secrets live in `waygate.yaml`. Which MCP namespaces and tools a key may reach can change at runtime, persists in the state file and needs no restart. In `/ui` the **Virtual Keys** panel shows each key's scope (never its secret); **Edit** picks namespaces and tools and **Reset** returns a key to `waygate.yaml`. From a terminal:

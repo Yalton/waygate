@@ -4,6 +4,7 @@
     "waygate.yaml",
     ".env",
     "github-mcp.env",
+    "mcp-secrets.env",
     "live-config/waygate.live.yaml"
   ]
 }
