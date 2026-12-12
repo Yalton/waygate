@@ -205,6 +205,15 @@
       }
       .table-wrap td > * { min-width: 0; overflow-wrap: anywhere; }
       .table-wrap td.actions { width: 100%; padding-top: 6px; }
+      /* Phone-size touch targets for the row buttons, starting at the card's
+         left edge with room between them. */
+      .table-wrap td.actions::before { display: none; }
+      .table-wrap .actions-row { gap: 12px; flex-wrap: wrap; }
+      .table-wrap td.actions button { min-height: 44px; min-width: 72px; padding: 10px 16px; font-size: 0.86rem; }
+      /* A long status error goes on its own full-width line under the badge. */
+      .table-wrap td[data-label="Status"] { flex-wrap: wrap; }
+      .table-wrap td[data-label="Status"] code { flex: 1 1 100%; }
+      .section-head button { white-space: nowrap; min-height: 44px; }
       .table-wrap td .badge { flex: none; overflow-wrap: normal; }
     }
     .checkbox-row { display: flex; align-items: center; gap: 8px; font-size: 0.86rem; margin-top: 6px; }
