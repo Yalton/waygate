@@ -24,6 +24,9 @@ type Overlay struct {
 	// KeyScopes overrides the namespace and tool scope of virtual keys named
 	// in the seed config. Key secrets stay in waygate.yaml and the environment.
 	KeyScopes map[string]config.KeyScope `json:"key_scopes,omitempty"`
+	// AddedKeys are virtual keys created at runtime, by name. They hold the
+	// SHA-256 of the secret, never the secret.
+	AddedKeys map[string]AddedKey `json:"added_keys,omitempty"`
 }
 
 func (o *Overlay) initMaps() {
@@ -48,6 +51,9 @@ func (o *Overlay) initMaps() {
 	if o.KeyScopes == nil {
 		o.KeyScopes = make(map[string]config.KeyScope)
 	}
+	if o.AddedKeys == nil {
+		o.AddedKeys = make(map[string]AddedKey)
+	}
 }
 
 func (o Overlay) clone() Overlay {
@@ -59,6 +65,7 @@ func (o Overlay) clone() Overlay {
 		MCPServers:       make(map[string]config.MCPServerConfig, len(o.MCPServers)),
 		DeletedMCPs:      make(map[string]bool, len(o.DeletedMCPs)),
 		KeyScopes:        make(map[string]config.KeyScope, len(o.KeyScopes)),
+		AddedKeys:        make(map[string]AddedKey, len(o.AddedKeys)),
 	}
 	for k, v := range o.Providers {
 		out.Providers[k] = v
@@ -80,6 +87,9 @@ func (o Overlay) clone() Overlay {
 	}
 	for k, v := range o.KeyScopes {
 		out.KeyScopes[k] = v.Clone()
+	}
+	for k, v := range o.AddedKeys {
+		out.AddedKeys[k] = v.clone()
 	}
 	return out
 }
@@ -153,7 +163,8 @@ func (s *Store) buildEffectiveLocked(ov Overlay) *config.Config {
 
 // applyOverlay layers ov onto cfg in place. expandProvider and expandMCP run
 // on each overlay entry before it is stored (env expansion for the live
-// config, identity for an export). Key scopes for key names that are not in
+// config, identity for an export). Keys created at runtime follow the
+// waygate.yaml keys, in name order. Key scopes for key names that are not in
 // cfg are skipped, so removing a key from waygate.yaml never stops startup.
 func applyOverlay(cfg *config.Config, ov Overlay,
 	expandProvider func(config.ProviderConfig) config.ProviderConfig,
@@ -185,6 +196,17 @@ func applyOverlay(cfg *config.Config, ov Overlay,
 	}
 	for ns, srv := range ov.MCPServers {
 		cfg.MCP.Servers[ns] = expandMCP(srv)
+	}
+	// A runtime key whose name is also in waygate.yaml (for example after the
+	// export was adopted as the new waygate.yaml) is skipped: waygate.yaml wins.
+	defined := make(map[string]bool, len(cfg.Auth.VirtualKeys))
+	for _, vk := range cfg.Auth.VirtualKeys {
+		defined[vk.Name] = true
+	}
+	for _, name := range addedKeyNames(ov) {
+		if !defined[name] {
+			cfg.Auth.VirtualKeys = append(cfg.Auth.VirtualKeys, ov.AddedKeys[name].virtualKey(name))
+		}
 	}
 	for i, vk := range cfg.Auth.VirtualKeys {
 		if scope, ok := ov.KeyScopes[vk.Name]; ok {

@@ -8,24 +8,29 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 
 	"github.com/waygate-ai/waygate/internal/config"
 )
 
-const keyUsage = `usage: waygate key <list|show|grant|revoke|set|reset> [flags]
+const keyUsage = `usage: waygate key <list|show|grant|revoke|set|reset|create|delete|hash> [flags]
   list                                   every key with its roles, namespaces and tools
   show   <name>                          one key
   grant  <name> <namespace>...           add MCP namespaces to the key (spaces or commas)
   revoke <name> <namespace>...           remove MCP namespaces from the key
   set    <name> [--namespaces a,b] [--tools ns__tool,...]   replace the lists ("*" for all)
-  reset  <name>                          drop runtime changes; waygate.yaml applies again
+  reset  <name>                          drop runtime scope changes
+  create <name> --roles a,b --namespaces a,b [--tools ns__tool,...] [--secret-file PATH]
+                                         new key; its secret is shown once (or written to PATH, mode 0600)
+  delete <name>                          delete a key made with create
+  hash                                   read a secret on stdin, print its key_sha256 for waygate.yaml
 flags: --url, --admin-token, --json`
 
-// RunKeyCommand executes `waygate key ...` against a live Waygate. It changes
-// only a key's allowed_namespaces and allowed_tools; keys and their secrets
-// are defined in waygate.yaml.
-func RunKeyCommand(args []string, out io.Writer) error {
+// RunKeyCommand executes `waygate key ...` against a live Waygate: it
+// changes a key's allowed_namespaces and allowed_tools, and creates or
+// deletes runtime keys. `hash` runs locally, reading the secret from in.
+func RunKeyCommand(args []string, in io.Reader, out io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(keyUsage)
 	}
@@ -37,11 +42,16 @@ func RunKeyCommand(args []string, out io.Writer) error {
 	token := fs.String("admin-token", "", "Waygate admin token")
 	asJSON := fs.Bool("json", false, "Print JSON")
 	namespaces := fs.String("namespaces", "", "Comma-separated namespaces (set)")
-	tools := fs.String("tools", "", "Comma-separated tools (set)")
+	tools := fs.String("tools", "", "Comma-separated tools (set, create)")
+	roles := fs.String("roles", "", "Comma-separated model roles (create)")
+	secretFile := fs.String("secret-file", "", "Write the new key's secret to this file, mode 0600 (create)")
 	if err := fs.Parse(reorderFlagsFirst(rest, map[string]bool{"json": true})); err != nil {
 		return err
 	}
 	pos := fs.Args()
+	if sub == "hash" {
+		return hashSecret(in, out)
+	}
 	needName := sub != "list"
 	if needName && len(pos) < 1 {
 		return errors.New(keyUsage)
@@ -119,6 +129,25 @@ func RunKeyCommand(args []string, out io.Writer) error {
 			return err
 		}
 		return emitKeyResponse(out, raw, *asJSON)
+
+	case "create":
+		nk := map[string]any{"name": pos[0], "allowed_roles": splitList(*roles), "allowed_namespaces": splitList(*namespaces)}
+		if *tools != "" {
+			nk["allowed_tools"] = splitList(*tools)
+		}
+		return createKey(c, out, nk, *secretFile, *asJSON)
+
+	case "delete":
+		raw, err := c.do(http.MethodDelete, "/api/v1/admin/keys/"+url.PathEscape(pos[0]), nil)
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			_, err := out.Write(raw)
+			return err
+		}
+		fmt.Fprintf(out, "deleted %s\n", pos[0])
+		return nil
 
 	default:
 		return fmt.Errorf("unknown key subcommand %q\n%s", sub, keyUsage)
@@ -210,8 +239,11 @@ func emitKey(out io.Writer, k config.KeyView, asJSON bool) error {
 
 func printKey(out io.Writer, k config.KeyView) {
 	mark := ""
+	if k.Source == config.KeySourceRuntime {
+		mark = "  (created at runtime)"
+	}
 	if len(k.Overridden) > 0 {
-		mark = "  (runtime: " + strings.Join(k.Overridden, ", ") + ")"
+		mark += "  (runtime: " + strings.Join(k.Overridden, ", ") + ")"
 	}
 	fmt.Fprintf(out, "%s%s\n  roles:      %s\n  namespaces: %s\n  tools:      %s\n",
 		k.Name, mark, listOrAll(k.AllowedRoles), listOrAll(k.AllowedNamespaces), listOrAll(k.AllowedTools))
@@ -260,4 +292,73 @@ func contains(list []string, v string) bool {
 		}
 	}
 	return false
+}
+
+// createKey creates a runtime key. The secret goes to secretFile when one is
+// given (created new, mode 0600), else to out: it is never shown again.
+func createKey(c *AdminClient, out io.Writer, nk map[string]any, secretFile string, asJSON bool) error {
+	var f *os.File
+	if secretFile != "" {
+		// Create the file first, so a bad path fails before the key exists.
+		var err error
+		f, err = os.OpenFile(secretFile, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return fmt.Errorf("secret file: %w", err)
+		}
+		defer f.Close()
+	}
+	raw, err := c.do(http.MethodPost, "/api/v1/admin/keys", nk)
+	if err != nil {
+		if f != nil {
+			_ = f.Close()
+			_ = os.Remove(secretFile)
+		}
+		return err
+	}
+	var resp struct {
+		Key    config.KeyView `json:"key"`
+		Secret string         `json:"secret"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return err
+	}
+	if f != nil {
+		if _, err := f.WriteString(resp.Secret + "\n"); err != nil {
+			return fmt.Errorf("key %q was created but its secret could not be written to %s (delete the key and create it again): %w", resp.Key.Name, secretFile, err)
+		}
+		if err := f.Close(); err != nil {
+			return fmt.Errorf("key %q was created but %s could not be closed: %w", resp.Key.Name, secretFile, err)
+		}
+	}
+	if asJSON {
+		v := map[string]any{"key": resp.Key}
+		if f != nil {
+			v["secret_file"] = secretFile
+		} else {
+			v["secret"] = resp.Secret
+		}
+		return writeJSONOut(out, v)
+	}
+	printKey(out, resp.Key)
+	if f != nil {
+		fmt.Fprintf(out, "secret written to %s (shown nowhere else; Waygate keeps only its SHA-256)\n", secretFile)
+	} else {
+		fmt.Fprintf(out, "secret (shown once; Waygate keeps only its SHA-256):\n%s\n", resp.Secret)
+	}
+	return nil
+}
+
+// hashSecret prints the key_sha256 of the secret read from in, for moving a
+// waygate.yaml key from key: ${VAR} to key_sha256.
+func hashSecret(in io.Reader, out io.Writer) error {
+	b, err := io.ReadAll(io.LimitReader(in, 4096))
+	if err != nil {
+		return err
+	}
+	secret := strings.TrimSpace(string(b))
+	if secret == "" {
+		return errors.New("hash: no secret on stdin")
+	}
+	_, err = fmt.Fprintln(out, config.HashKey(secret))
+	return err
 }

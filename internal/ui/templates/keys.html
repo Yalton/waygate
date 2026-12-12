@@ -6,6 +6,7 @@
     <section>
       <div class="section-head">
         <h2>Virtual Keys</h2>
+        <button onclick="openNewKeyModal()">+ New Key</button>
       </div>
       {{ if .Keys }}
       <div class="table-wrap">
@@ -27,11 +28,12 @@
             <td data-label="Model roles" class="scope-list">{{ if .NoRoles }}<span class="scope-all">none</span>{{ else }}<div>{{ template "scope-list" .Roles }}</div>{{ end }}</td>
             <td data-label="Namespaces" class="scope-list"><div>{{ template "scope-list" .Namespaces }}</div></td>
             <td data-label="Tools" class="scope-list"><div>{{ template "scope-list" .Tools }}</div></td>
-            <td data-label="Source">{{ if .Overridden }}<span class="badge badge-degraded">changed at runtime</span>{{ else }}<span class="badge badge-unknown">waygate.yaml</span>{{ end }}</td>
+            <td data-label="Source">{{ if .Runtime }}<span class="badge badge-healthy">created here</span>{{ if .Overridden }} <span class="badge badge-degraded">scope changed</span>{{ end }}{{ else if .Overridden }}<span class="badge badge-degraded">changed at runtime</span>{{ else }}<span class="badge badge-unknown">waygate.yaml</span>{{ end }}</td>
             <td class="actions">
               <div class="actions-row">
                 <button class="secondary sm" data-key="{{ .Name }}" onclick="openKeyModal(this.dataset.key)">Edit</button>
-                {{ if .Overridden }}<button class="danger sm" data-key="{{ .Name }}" title="Discard the runtime change and use waygate.yaml again" onclick="resetKey(this.dataset.key)">Reset to yaml</button>{{ end }}
+                {{ if .Overridden }}<button class="danger sm" data-key="{{ .Name }}" title="Discard the scope change" onclick="resetKey(this.dataset.key)">{{ if .Runtime }}Reset scope{{ else }}Reset to yaml{{ end }}</button>{{ end }}
+                {{ if .Runtime }}<button class="danger sm" data-key="{{ .Name }}" title="Delete this key: clients using it lose access at once" onclick="deleteKey(this.dataset.key)">Delete</button>{{ end }}
               </div>
             </td>
           </tr>
@@ -39,7 +41,7 @@
         </tbody>
       </table>
       </div>
-      <p class="keys-note">Secrets and model roles come from waygate.yaml. Namespace and tool changes apply at once and are kept in the state file; <strong>Reset to yaml</strong> discards them.</p>
+      <p class="keys-note">Keys come from waygate.yaml or are created here with <strong>New Key</strong>. A new key's secret is shown once; Waygate keeps only its SHA-256. Namespace and tool changes apply at once and are kept in the state file; <strong>Reset</strong> discards them.</p>
       {{ else }}
       <p class="empty">No virtual keys configured.</p>
       {{ end }}
@@ -55,7 +57,7 @@
       <div class="field">
         <label>Model roles</label>
         <div id="key-roles" class="scope-list"></div>
-        <div class="field-hint">Roles are set in waygate.yaml and are not changed here.</div>
+        <div class="field-hint">Roles are fixed where the key is defined (waygate.yaml, or when it was created) and are not changed here.</div>
       </div>
       <div class="field">
         <label>Namespaces</label>
@@ -70,6 +72,61 @@
       <div class="modal-footer">
         <button class="secondary" type="button" onclick="closeModal('key-modal')">Cancel</button>
         <button type="button" onclick="saveKey()">Save</button>
+      </div>
+    </div>
+  </div>
+{{ end }}
+
+{{ define "new-key-modals" }}
+  <!-- New Key Modal -->
+  <div id="new-key-modal" class="modal-backdrop">
+    <div class="modal" oninput="newKeyError('')" onchange="newKeyError('')">
+      <h3>New Key</h3>
+      <p class="modal-lead">The key can reach only the model roles, namespaces and tools chosen here. Its secret is shown once, right after <strong>Create</strong>; Waygate keeps only a hash of it.</p>
+      <div class="field" id="new-key-name-field">
+        <label for="new-key-name">Name</label>
+        <input id="new-key-name" type="text" placeholder="e.g. picker" autocomplete="off" spellcheck="false">
+        <div class="field-hint">Lowercase letters, digits, <code>-</code> and <code>_</code>.</div>
+      </div>
+      <div class="field" id="new-key-roles-field">
+        <label>Model roles</label>
+        <label class="checkbox-row"><input id="new-key-noroles" type="checkbox" checked onchange="syncNewKeyRoles()"> No model access (MCP tools only)</label>
+        <div id="new-key-roles" class="ns-grid off">
+          {{ range .Roles }}<label class="checkbox-row"><input type="checkbox" value="{{ .Name }}"><code>{{ .Name }}</code></label>{{ end }}
+        </div>
+      </div>
+      <div class="field" id="new-key-ns-field">
+        <label>Namespaces</label>
+        <label class="checkbox-row"><input id="new-key-ns-all" type="checkbox" onchange="syncNewKeyAll()"> All namespaces, including ones added later</label>
+        <div id="new-key-ns-grid" class="ns-grid">
+          {{ range .Namespaces }}<label class="checkbox-row"><input type="checkbox" value="{{ .Namespace }}"><code>{{ .Namespace }}</code></label>{{ end }}
+        </div>
+      </div>
+      <div class="field">
+        <label for="new-key-tools">Tools</label>
+        <input id="new-key-tools" type="text" placeholder="blank = every tool in the chosen namespaces">
+        <div class="field-hint">Comma-separated <code>ns__tool</code>, <code>ns__*</code> or <code>*</code>.</div>
+      </div>
+      <div id="new-key-error" class="modal-error" role="alert"></div>
+      <div class="modal-footer">
+        <button class="secondary" type="button" onclick="closeModal('new-key-modal')">Cancel</button>
+        <button type="button" onclick="createKey()">Create</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- New Key Secret Modal -->
+  <div id="key-secret-modal" class="modal-backdrop">
+    <div class="modal">
+      <h3 id="key-secret-title">Key created</h3>
+      <div class="field">
+        <label for="key-secret">Secret</label>
+        <textarea id="key-secret" class="secret-value" rows="3" readonly spellcheck="false" onfocus="this.select()"></textarea>
+        <div class="field-hint">Copy it now. Waygate keeps only its SHA-256, so it cannot be shown again. Clients send it as <code>Authorization: Bearer &lt;secret&gt;</code>.</div>
+      </div>
+      <div class="modal-footer">
+        <button class="secondary" type="button" onclick="copyKeySecret()">Copy</button>
+        <button type="button" onclick="finishNewKey()">Done</button>
       </div>
     </div>
   </div>
@@ -166,8 +223,94 @@
       }
     }
 
+    function syncNewKeyRoles() {
+      const none = document.getElementById('new-key-noroles').checked;
+      document.getElementById('new-key-roles').classList.toggle('off', none);
+    }
+
+    function syncNewKeyAll() {
+      const all = document.getElementById('new-key-ns-all').checked;
+      document.getElementById('new-key-ns-grid').classList.toggle('off', all);
+    }
+
+    function newKeyError(msg, fieldId) {
+      document.querySelectorAll('#new-key-modal .field.invalid').forEach(f => f.classList.remove('invalid'));
+      const el = document.getElementById('new-key-error');
+      el.textContent = msg || '';
+      el.classList.toggle('show', !!msg);
+      if (fieldId) document.getElementById(fieldId).classList.add('invalid');
+    }
+
+    function openNewKeyModal() {
+      newKeyError('');
+      document.getElementById('new-key-name').value = '';
+      document.getElementById('new-key-tools').value = '';
+      document.getElementById('new-key-noroles').checked = true;
+      document.getElementById('new-key-ns-all').checked = false;
+      document.querySelectorAll('#new-key-modal .ns-grid input').forEach(b => { b.checked = false; });
+      syncNewKeyRoles();
+      syncNewKeyAll();
+      document.getElementById('new-key-modal').classList.add('open');
+      document.getElementById('new-key-name').focus();
+    }
+
+    async function createKey() {
+      const name = document.getElementById('new-key-name').value.trim();
+      if (!name) return newKeyError('Give the key a name.', 'new-key-name-field');
+      let roles = ['none'];
+      if (!document.getElementById('new-key-noroles').checked) {
+        roles = [...document.querySelectorAll('#new-key-roles input:checked')].map(b => b.value);
+        if (roles.length === 0) return newKeyError('Pick at least one model role, or No model access.', 'new-key-roles-field');
+      }
+      let namespaces = ['*'];
+      if (!document.getElementById('new-key-ns-all').checked) {
+        namespaces = [...document.querySelectorAll('#new-key-ns-grid input:checked')].map(b => b.value);
+        if (namespaces.length === 0) return newKeyError('Pick at least one namespace, or All namespaces.', 'new-key-ns-field');
+      }
+      newKeyError('');
+      const payload = { name, allowed_roles: roles, allowed_namespaces: namespaces };
+      const tools = document.getElementById('new-key-tools').value.split(',').map(t => t.trim()).filter(Boolean);
+      if (tools.length) payload.allowed_tools = tools;
+      try {
+        const res = await api('POST', '/api/v1/admin/keys', payload);
+        closeModal('new-key-modal');
+        document.getElementById('key-secret-title').textContent = 'Key created: ' + res.key.name;
+        document.getElementById('key-secret').value = res.secret;
+        document.getElementById('key-secret-modal').classList.add('open');
+      } catch (err) {
+        newKeyError('Create failed: ' + err.message, /already exists|name/i.test(err.message) ? 'new-key-name-field' : null);
+      }
+    }
+
+    async function copyKeySecret() {
+      const el = document.getElementById('key-secret');
+      try {
+        await navigator.clipboard.writeText(el.value);
+        showToast('Secret copied');
+      } catch (err) {
+        el.focus();
+        el.select();
+        showToast('Copy blocked by the browser: the secret is selected, press Ctrl+C', true);
+      }
+    }
+
+    function finishNewKey() {
+      document.getElementById('key-secret').value = '';
+      location.reload();
+    }
+
+    async function deleteKey(name) {
+      if (!confirm('Delete key "' + name + '"? Clients using it lose access at once.')) return;
+      try {
+        await api('DELETE', '/api/v1/admin/keys/' + encodeURIComponent(name));
+        location.reload();
+      } catch (err) {
+        showToast('Delete failed: ' + err.message, true);
+      }
+    }
+
     async function resetKey(name) {
-      if (!confirm('Reset key "' + name + '" to its waygate.yaml namespaces and tools?')) return;
+      if (!confirm('Discard the runtime scope change of key "' + name + '"?')) return;
       try {
         await api('DELETE', '/api/v1/admin/keys/' + encodeURIComponent(name) + '/override');
         location.reload();

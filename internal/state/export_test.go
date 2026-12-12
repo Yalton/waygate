@@ -71,3 +71,40 @@ func TestBuildExportMergesStateWithoutSecrets(t *testing.T) {
 		t.Fatalf("clean export = %+v, %v", clean, err)
 	}
 }
+
+// waygate-snm: a key created at runtime exports as key_sha256, never as a
+// secret or a ${VAR} reference with no value behind it.
+func TestExportRuntimeKeyAsHash(t *testing.T) {
+	seed := []byte(`
+auth:
+  virtual_keys:
+    - name: old
+      key: ${WAYGATE_KEY_OLD}
+providers: {p: {type: openai, base_url: "http://127.0.0.1:1", keyless: true}}
+roles: {r: {provider: p, model: m}}
+`)
+	hash := config.HashKey("wg-new-secret")
+	stateJSON := []byte(`{"added_keys":{"new":{"key_sha256":"` + hash + `","allowed_roles":["none"],"allowed_namespaces":["x"]}}}`)
+	exp, err := BuildExport(seed, stateJSON)
+	if err != nil {
+		t.Fatalf("BuildExport: %v", err)
+	}
+	out := string(exp.YAML)
+	if !strings.Contains(out, "key_sha256: "+hash) || !strings.Contains(out, "key: ${WAYGATE_KEY_OLD}") {
+		t.Fatalf("export = %s", out)
+	}
+	if len(exp.NewEnvVars) != 0 {
+		t.Errorf("new env vars = %v, want none", exp.NewEnvVars)
+	}
+	if strings.Join(exp.Drift, ",") != "auth.virtual_keys.new: added" {
+		t.Errorf("drift = %v", exp.Drift)
+	}
+	// The export parses back to a config whose new key authenticates by hash.
+	cfg, err := config.Parse(exp.YAML, func(n string) (string, bool) { return "wg-old-secret", n == "WAYGATE_KEY_OLD" })
+	if err != nil {
+		t.Fatalf("Parse export: %v", err)
+	}
+	if k := cfg.Auth.VirtualKeys[1]; k.Name != "new" || !k.Matches([]byte("wg-new-secret")) {
+		t.Fatalf("exported key = %+v", k)
+	}
+}

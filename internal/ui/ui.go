@@ -92,6 +92,9 @@ type KeyRow struct {
 	// NoRoles is true when allowed_roles names no configured role (for
 	// example [disabled]), so the key cannot call any model.
 	NoRoles bool `json:"no_roles"`
+	// Runtime is true for a key created through the admin API rather than
+	// defined in waygate.yaml; only such keys can be deleted from the UI.
+	Runtime bool `json:"runtime"`
 }
 
 // PageData holds the view model rendered into templates/index.html.
@@ -306,6 +309,7 @@ func keyRows(views []config.KeyView, roles map[string]config.RoleConfig) []KeyRo
 			Tools:      sortedCopy(v.AllowedTools),
 			Overridden: v.Overridden,
 			NoRoles:    noRoles,
+			Runtime:    v.Source == config.KeySourceRuntime,
 		})
 	}
 	return rows
