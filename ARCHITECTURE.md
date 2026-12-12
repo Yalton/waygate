@@ -25,3 +25,7 @@ the section.
 | state (State) | `internal/state/**` |  |  | Persistent JSON overlay of runtime edits (MCP servers, roles, providers, virtual-key namespace and tool scopes) on top of the YAML seed config. Validates each change, writes the file atomically, and returns the new effective config. Also exports seed plus overlay as a secret-free YAML and reports drift between them. *Why:* Runtime edits must persist and validate apart from the read-only YAML seed config. |
 | ui (Ui) | `internal/ui/**` |  |  | Server-rendered control panel at /ui (one embedded HTML template with inline JS) showing roles, providers, MCP namespaces and health, with admin forms that call the admin API. *Why:* Rendering and its embedded template are separate from the JSON API the UI calls. |
 <!-- arc:end -->
+
+## Failure mode
+
+Waygate is a single point of failure for every client that routes both its models and its tools through it. If the process or its host is down, such a client has no model and only its local tools. Role fallbacks are inside Waygate and do not cover this; a client-side fallback that bypasses Waygate does. See "When Waygate is down" in the README.

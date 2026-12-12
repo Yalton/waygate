@@ -15,6 +15,16 @@ Every AI coding harness and automation (Claude Code, Codex, Antigravity, OpenCod
 3. **Call health and failure webhooks.** Waygate tracks latency, error rates and consecutive failures for every upstream. It can send deduplicated FIRING/RESOLVED webhooks (generic JSON, `ntfy`, or an operation map) when a tool server or model backend breaks.
 4. **Live control plane.** MCP servers, roles and providers can be added, edited, tested and removed at runtime from the web UI, the admin API or the CLI. Changes apply without a restart and persist to a JSON state file that overlays the YAML config.
 
+## When Waygate is down
+
+Waygate is one process on one host. When it stops, every client that reaches models or tools only through it loses both at once:
+
+- Model calls to `/v1` fail with a connection error. A client with no model route of its own (Hermes on the workstation, whose `model.base_url` is Waygate's `/v1`) can no longer think at all.
+- Every MCP tool behind `/mcp` disappears. Tools the client runs itself, such as local stdio servers, keep working.
+- Role fallbacks do not help here: they live inside Waygate and cover a provider that fails, not Waygate itself. A fallback that survives a Waygate outage has to be configured in the client and point past Waygate, for example straight at the model server.
+
+Upstream bearer tokens stay on the Waygate host, so a client cannot fall back to an MCP server directly without being given its own credential.
+
 ## Add MCP servers from the web UI
 
 Sign in to `/ui` with the admin token, then click **+ Add MCP Server**. Pick `http` and give a URL, a bearer token and any extra headers, or pick `stdio` and give the command line (quote arguments that contain spaces) and any environment variables. Values may reference `${ENV_VAR}`. A stdio server gets only `PATH`, `HOME`, `USER`, `SHELL`, `TERM`, the locale, `TZ` and `TMPDIR` from Waygate's own environment, plus the variables you give it; Waygate's admin token and keys are never passed on, so name anything else it needs, for example `GITHUB_TOKEN=${GITHUB_TOKEN}`. You can also set a health URL and turn a server off without deleting it. **Test Connection** starts the server and lists the tools it found before you save. Saved secrets are shown masked and are kept unless you change them.
