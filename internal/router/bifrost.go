@@ -839,7 +839,12 @@ func (a *waygateAccount) GetConfigForProvider(providerKey schemas.ModelProvider)
 		netCfg.BaseURL = normalizeProviderBaseURL(p.BaseURL, providerKey, baseType)
 	}
 	if len(p.ExtraHeaders) > 0 {
-		netCfg.ExtraHeaders = p.ExtraHeaders
+		// Literal values: Waygate has already expanded ${VAR} references, and
+		// schemas.NewSecretVar would re-read an "env." or "vault." prefix.
+		netCfg.ExtraHeaders = make(map[string]schemas.SecretVar, len(p.ExtraHeaders))
+		for k, v := range p.ExtraHeaders {
+			netCfg.ExtraHeaders[k] = schemas.SecretVar{Val: v}
+		}
 	}
 	// Waygate never ends a model call on its own (only the client or the
 	// upstream may). Bifrost treats 0 as "use the default" for both of these,
