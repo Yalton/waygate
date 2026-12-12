@@ -8,3 +8,4 @@ waygate.yaml
 *.env
 !.env.example
 /waygate
+live-config/
