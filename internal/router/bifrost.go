@@ -171,11 +171,11 @@ func (r *Router) Shutdown() {
 
 // ShutdownContext stops the router, waits for in-flight calls to release it
 // and then shuts down the Bifrost engine. If ctx ends first it returns
-// ctx.Err() and leaves the rest running in the background: a provider request
-// Bifrost cannot cancel (a non-streaming call, or a stream before its first
-// byte; see waygate-4ax) holds both the call and Bifrost's own Shutdown, which
-// waits for its workers, and the process is about to exit anyway. Later calls
-// return nil at once.
+// ctx.Err() and leaves the rest running in the background, since the process
+// is about to exit anyway. Bifrost closes a provider's socket when the call's
+// context ends, so cancelled calls normally release at once; the bound keeps a
+// worker that is still stuck from holding Bifrost's own Shutdown, which waits
+// for its workers, past the caller's deadline. Later calls return nil at once.
 func (r *Router) ShutdownContext(ctx context.Context) error {
 	r.ready.Store(false)
 	r.mu.Lock()

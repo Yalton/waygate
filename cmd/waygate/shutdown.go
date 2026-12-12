@@ -29,8 +29,8 @@ type routerStopper interface {
 // gracefulShutdown stops the gateway within limit. It closes the listener and
 // lets in-flight requests run for grace; then it cancels them with
 // router.ErrShuttingDown so streams end with a retryable error, waits for the
-// handlers to write it, and stops the router. Calls Bifrost cannot cancel
-// (waygate-4ax) do not hold the process past limit.
+// handlers to write it, and stops the router. A call that still does not
+// release does not hold the process past limit.
 func gracefulShutdown(srv *http.Server, cancelRequests context.CancelCauseFunc, rt routerStopper, grace, limit time.Duration) error {
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
