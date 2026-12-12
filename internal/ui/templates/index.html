@@ -230,7 +230,7 @@
     .keys-table td.scope-list code { display: inline-block; margin: 1px 0; max-width: 100%; overflow-wrap: break-word; }
     .keys-table td.scope-list > div { display: flex; flex-wrap: wrap; gap: 4px; }
     .scope-all { color: var(--muted); font-style: italic; }
-    .keys-note { font-size: 0.82rem; color: var(--muted); margin: 12px 0 0; line-height: 1.5; }
+    .keys-note, .table-note { font-size: 0.82rem; color: var(--muted); margin: 12px 0 0; line-height: 1.5; }
     .modal-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
     .test-box {
       background: var(--panel-2);
@@ -320,7 +320,7 @@
             <th>Transport</th>
             <th>Endpoint</th>
             <th>Tools</th>
-            <th>Status</th>
+            <th>Tool list</th>
             {{ if .IsAdmin }}<th class="actions">Actions</th>{{ end }}
           </tr>
         </thead>
@@ -331,7 +331,7 @@
             <td data-label="Transport"><code>{{ .Transport }}</code></td>
             <td data-label="Endpoint"><code>{{ .Endpoint }}</code>{{ if .HasAuthHeader }} <span class="badge badge-unknown">auth ••••••••</span>{{ end }}</td>
             <td data-label="Tools">{{ .ToolCount }}</td>
-            <td data-label="Status">{{ if .Disabled }}<span class="badge badge-unknown">disabled</span>{{ else if .LastError }}<span class="badge badge-firing">error</span> <code>{{ .LastError }}</code>{{ else }}<span class="badge badge-healthy">ok</span>{{ end }}</td>
+            <td data-label="Tool list">{{ if .Disabled }}<span class="badge badge-unknown">disabled</span>{{ else if .LastError }}<span class="badge badge-firing">load failed</span> <code>{{ .LastError }}</code>{{ else }}<span class="badge badge-healthy">loaded</span>{{ end }}</td>
             {{ if $.IsAdmin }}
             <td class="actions">
               <div class="actions-row">
@@ -346,6 +346,7 @@
         </tbody>
       </table>
       </div>
+      <p class="table-note"><strong>Tool list</strong> shows whether Waygate's last attempt to load this server's tools worked. Upstream Health below tracks how all recent calls to it went.</p>
       {{ else }}
       <p class="empty">No MCP upstream servers configured.</p>
       {{ end }}
@@ -452,7 +453,7 @@
           <tr>
             <th>Kind</th>
             <th>Upstream</th>
-            <th>State</th>
+            <th>Recent calls</th>
             <th>Window Failures</th>
             <th>Consecutive Failures</th>
             <th>Total Calls</th>
@@ -464,7 +465,7 @@
           <tr>
             <td data-label="Kind"><code>{{ .Kind }}</code></td>
             <td data-label="Upstream"><code>{{ .Name }}</code></td>
-            <td data-label="State"><span class="badge badge-{{ .State }}">{{ .State }}</span></td>
+            <td data-label="Recent calls"><span class="badge badge-{{ .State }}">{{ .State }}</span></td>
             <td data-label="Window Failures">{{ .WindowFailures }} / {{ .WindowTotal }}</td>
             <td data-label="Consecutive Failures">{{ .ConsecutiveFailures }}</td>
             <td data-label="Total Calls">{{ .TotalCalls }}</td>
@@ -474,6 +475,7 @@
         </tbody>
       </table>
       </div>
+      <p class="table-note"><strong>Recent calls</strong> covers Waygate's latest calls to each upstream, tool-list loads included: <em>degraded</em> means some failed, <em>firing</em> means enough failed in a row to raise an alert, <em>unknown</em> means no calls yet. The MCP Switchboard's Tool list column shows only whether the last tool-list load worked.</p>
       {{ else }}
       <p class="empty">No upstream health records yet.</p>
       {{ end }}
