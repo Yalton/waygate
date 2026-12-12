@@ -29,6 +29,35 @@ waygate mcp test docs
 waygate mcp list
 ```
 
+## Change what a key can reach
+
+Keys and their secrets live in `waygate.yaml`. Which MCP namespaces and tools a key may reach can change at runtime, persists in the state file and needs no restart:
+
+```bash
+waygate key list
+waygate key grant paperclip agora          # add a namespace
+waygate key revoke paperclip agora         # remove one (never the last: an empty list allows all)
+waygate key set paperclip --tools 'vapula__submit_job,agora__*'
+waygate key reset paperclip                # back to waygate.yaml
+```
+
+Add `--json` for machine-readable output. Errors exit 1.
+
+## Keep the repository config in step
+
+Runtime edits live only in the state file. `waygate config export` writes `waygate.yaml` merged with the state file. Virtual-key secrets, the admin token, provider API and priority keys, and headers or env vars whose names look secret (authorization, token, key, secret, password) become `${VAR}` references; plain values from the state file get new variable names, listed on stderr. URLs, stdio arguments and other headers are copied as written, so check them before sharing the file.
+
+- `--check` lists what the state file changes relative to `waygate.yaml`.
+- `--check --against FILE` compares the export with a saved export, so it stays green after a deliberate runtime change once the saved file is refreshed.
+
+Both exit 0 when nothing differs, 1 when something does, 2 on error. In Docker Compose:
+
+```bash
+docker compose exec waygate waygate config export --check
+docker compose exec -T waygate waygate config export > waygate.live.yaml
+docker compose exec -T waygate waygate config export --check --against /dev/stdin < waygate.live.yaml
+```
+
 ## Quick start
 
 ```bash
@@ -95,6 +124,7 @@ plus optional `ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN` exports to route mod
 | `POST /mcp` | virtual key | Aggregated MCP switchboard (Streamable HTTP) |
 | `GET /api/v1/catalog` | virtual key | Tool catalog and upstream health |
 | `/api/v1/admin/{mcp,roles,providers}/...` | admin token | Runtime create, update, delete and test |
+| `/api/v1/admin/keys/...` | admin token | Read keys and change their namespace and tool scope at runtime |
 | `GET /ui` | admin token (sign in on the page) | Control panel; signed out it shows only the sign-in form |
 | `GET /healthz`, `GET /readyz` | none | Liveness and readiness |
 

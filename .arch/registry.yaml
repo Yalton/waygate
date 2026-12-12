@@ -106,8 +106,9 @@ concepts:
     name: "Waygate"
     summary: |
       Binary entry point and composition root. Parses subcommands (serve,
-      client-config, mcp, role, provider), loads config, and wires the router,
-      MCP switchboard, health tracker, state store and HTTP server together.
+      client-config, mcp, role, provider, key, config export), loads config,
+      and wires the router, MCP switchboard, health tracker, state store and
+      HTTP server together.
     reason: "Go requires a main package; keeping wiring here keeps every internal package free of process setup."
     paths: ["cmd/waygate/**"]
     env: [WAYGATE_CONFIG, WAYGATE_URL]
@@ -116,7 +117,8 @@ concepts:
     summary: |
       Client-side commands: generates ready-to-paste client configs for Claude
       Code, Codex, Antigravity, OpenCode, Hermes and chezmoi, and drives a
-      running Waygate's admin API for the mcp, role and provider subcommands.
+      running Waygate's admin API for the mcp, role, provider and key
+      subcommands.
     reason: "Client-side tooling runs on the caller's machine against a remote Waygate, so it cannot live in server."
     paths: ["internal/cli/**"]
     env: [WAYGATE_URL, WAYGATE_ADMIN_TOKEN]
@@ -164,9 +166,11 @@ concepts:
   - id: "state"
     name: "State"
     summary: |
-      Persistent JSON overlay of runtime edits (MCP servers, roles, providers)
-      on top of the YAML seed config. Validates each change, writes the file
-      atomically, and returns the new effective config.
+      Persistent JSON overlay of runtime edits (MCP servers, roles, providers,
+      virtual-key namespace and tool scopes) on top of the YAML seed config.
+      Validates each change, writes the file atomically, and returns the new
+      effective config. Also exports seed plus overlay as a secret-free YAML
+      and reports drift between them.
     reason: "Runtime edits must persist and validate apart from the read-only YAML seed config."
     paths: ["internal/state/**"]
   - id: "ui"

@@ -77,3 +77,78 @@ func isPlainSecret(v string) bool {
 	v = strings.TrimSpace(v)
 	return v != "" && !envVarPattern.MatchString(v)
 }
+
+// ReferenceSecrets returns a copy of cfg in which every secret field that
+// holds a plain value (not a ${VAR} reference) is replaced by a ${VAR}
+// reference, plus the sorted names of the variables it invented. The fields
+// covered are the ones PlainSecretFields checks. Use it on a config that was
+// never env-expanded, so existing ${VAR} references survive as written.
+func ReferenceSecrets(cfg *Config) (*Config, []string) {
+	out := cfg.Clone()
+	var names []string
+	ref := func(v *string, parts ...string) {
+		if !isPlainSecret(*v) {
+			return
+		}
+		name := envName(parts...)
+		names = append(names, name)
+		*v = "${" + name + "}"
+	}
+	refMap := func(m map[string]string, onlySensitive bool, parts ...string) {
+		for k, v := range m {
+			if onlySensitive && !IsSensitiveHeader(k) {
+				continue
+			}
+			ref(&v, append(parts, k)...)
+			m[k] = v
+		}
+	}
+
+	ref(&out.Auth.AdminToken, "WAYGATE_ADMIN_TOKEN")
+	for i := range out.Auth.VirtualKeys {
+		ref(&out.Auth.VirtualKeys[i].Key, "WAYGATE_KEY", out.Auth.VirtualKeys[i].Name)
+	}
+	for name, p := range out.Providers {
+		ref(&p.APIKey, "WAYGATE_PROVIDER", name, "API_KEY")
+		refMap(p.PriorityKeys, false, "WAYGATE_PROVIDER", name, "PRIORITY")
+		refMap(p.ExtraHeaders, true, "WAYGATE_PROVIDER", name, "HEADER")
+		out.Providers[name] = p
+	}
+	for name, s := range out.MCP.Servers {
+		refMap(s.Headers, true, "WAYGATE_MCP", name, "HEADER")
+		refMap(s.Env, true, "WAYGATE_MCP", name, "ENV")
+	}
+	for i, w := range out.Health.Webhooks {
+		// Clone shares webhook header maps with cfg; copy before editing.
+		if w.Headers != nil {
+			h := make(map[string]string, len(w.Headers))
+			for k, v := range w.Headers {
+				h[k] = v
+			}
+			w.Headers = h
+		}
+		refMap(w.Headers, true, "WAYGATE_WEBHOOK", w.Name, "HEADER")
+		out.Health.Webhooks[i] = w
+	}
+	sort.Strings(names)
+	return out, names
+}
+
+// envName joins parts into an upper-case environment variable name with
+// every character outside [A-Z0-9_] turned into "_".
+func envName(parts ...string) string {
+	var b strings.Builder
+	for i, p := range parts {
+		if i > 0 {
+			b.WriteByte('_')
+		}
+		for _, r := range strings.ToUpper(p) {
+			if (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' {
+				b.WriteRune(r)
+			} else {
+				b.WriteByte('_')
+			}
+		}
+	}
+	return b.String()
+}

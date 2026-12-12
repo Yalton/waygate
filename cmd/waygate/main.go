@@ -49,6 +49,12 @@ func main() {
 		if err := cli.RunProviderCommand(os.Args[2:], os.Stdout); err != nil {
 			log.Fatalf("waygate provider: %v", err)
 		}
+	case "key":
+		if err := cli.RunKeyCommand(os.Args[2:], os.Stdout); err != nil {
+			log.Fatalf("waygate key: %v", err)
+		}
+	case "config":
+		os.Exit(runConfig(os.Args[2:], os.Stdout, os.Stderr))
 	case "help", "-h", "--help":
 		printUsage()
 	default:
@@ -67,6 +73,8 @@ Usage:
   waygate mcp <list|add|remove|test> [flags]
   waygate role <list|set|remove> [flags]
   waygate provider <list|set|remove> [flags]
+  waygate key <list|show|grant|revoke|set|reset> [flags]
+  waygate config export [--config F] [--state-file F] [--out F] [--check] [--json]
 
 Flags (serve):
   --config string        Path to YAML config file (default: WAYGATE_CONFIG or "waygate.yaml")
@@ -80,9 +88,14 @@ Flags (client-config):
   --model string         Primary model role alias (default: "deep")
   --small-model string   Fast/small model role alias (default: "fast")
 
-Flags (mcp / role / provider):
+Flags (config export): writes waygate.yaml merged with the state file, secrets
+as ${VAR} references. --check prints only the drift. Exit 0 = no drift (or
+export written), 1 = drift found with --check, 2 = error.
+
+Flags (mcp / role / provider / key):
   --url string           Live Waygate URL (default: WAYGATE_URL or "http://127.0.0.1:8900")
-  --admin-token string   Admin token (default: WAYGATE_ADMIN_TOKEN)`)
+  --admin-token string   Admin token (default: WAYGATE_ADMIN_TOKEN)
+  --json                 JSON output (key)`)
 }
 
 func runClientConfig(args []string) error {

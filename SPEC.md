@@ -83,3 +83,7 @@ Every route the server registers, written exactly as it appears in `internal/ser
 | `GET /api/v1/admin/providers/{provider}` | Read one provider |
 | `PUT /api/v1/admin/providers/{provider}` | Create or replace a provider |
 | `DELETE /api/v1/admin/providers/{provider}` | Remove a provider |
+| `GET /api/v1/admin/keys` | List virtual keys: name, roles, namespaces, tools, and which fields were changed at runtime. Never returns key secrets |
+| `GET /api/v1/admin/keys/{name}` | Read one virtual key (no secret) |
+| `PUT /api/v1/admin/keys/{name}` | Change only `allowed_namespaces` and/or `allowed_tools` of a key defined in waygate.yaml; omitted fields keep their value. An empty list is refused (it would mean "allow all"; send `["*"]`), and a newly added namespace must be a configured MCP server |
+| `DELETE /api/v1/admin/keys/{name}/override` | Drop the key's runtime scope; waygate.yaml applies again |

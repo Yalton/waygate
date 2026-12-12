@@ -5,18 +5,18 @@ model {
     description 'Single-binary Go gateway that gives AI coding harnesses (Claude Code, Codex, OpenCode, Antigravity, Hermes) and headless workers one URL for MCP tools and one URL for LLM calls. It aggregates upstream HTTP and stdio MCP servers behind /mcp under namespaced tools, routes abstract model roles to local or hosted providers through Bifrost, tracks upstream health with alert webhooks, and is managed live through a web UI, admin API and CLI.'
     waygate = component 'Waygate' {
       summary 'Binary entry point and composition root.'
-      description 'Binary entry point and composition root. Parses subcommands (serve, client-config, mcp, role, provider), loads config, and wires the router, MCP switchboard, health tracker, state store and HTTP server together.'
-      technology '1 files, 0 symbols'
+      description 'Binary entry point and composition root. Parses subcommands (serve, client-config, mcp, role, provider, key, config export), loads config, and wires the router, MCP switchboard, health tracker, state store and HTTP server together.'
+      technology '2 files, 0 symbols'
     }
     cli = component 'Cli' {
       summary 'Client-side commands: generates ready-to-paste client configs for Claude Code, Codex, Antigravity, OpenCode, Hermes and chezmoi, …'
-      description 'Client-side commands: generates ready-to-paste client configs for Claude Code, Codex, Antigravity, OpenCode, Hermes and chezmoi, and drives a running Waygate\'s admin API for the mcp, role and provider subcommands.'
-      technology '2 files, 7 symbols'
+      description 'Client-side commands: generates ready-to-paste client configs for Claude Code, Codex, Antigravity, OpenCode, Hermes and chezmoi, and drives a running Waygate\'s admin API for the mcp, role, provider and key subcommands.'
+      technology '3 files, 8 symbols'
     }
     config = component 'Config' {
       summary 'YAML config schema, ${VAR} and ${VAR:-default} interpolation, defaults, validation, secret redaction, and per-provider/MCP env expansion.'
       description 'YAML config schema, ${VAR} and ${VAR:-default} interpolation, defaults, validation, secret redaction, and per-provider/MCP env expansion. Every other package takes its settings from these types.'
-      technology '2 files, 33 symbols'
+      technology '3 files, 41 symbols'
     }
     health = component 'Health' {
       summary 'Rolling per-upstream success windows for model providers and MCP servers, optional /healthz probes, and deduplicated FIRING/RESOLVED webhooks (generic, ntfy, opmodel).'
@@ -36,12 +36,12 @@ model {
     server = component 'Server' {
       summary 'HTTP surface: /v1 model endpoints, /mcp, the catalog, health and readiness, the admin CRUD API and UI login.'
       description 'HTTP surface: /v1 model endpoints, /mcp, the catalog, health and readiness, the admin CRUD API and UI login. Authenticates virtual keys and the admin token. Routes are listed in SPEC.md section 3.'
-      technology '3 files, 7 symbols'
+      technology '4 files, 7 symbols'
     }
     state = component 'State' {
-      summary 'Persistent JSON overlay of runtime edits (MCP servers, roles, providers) on top of the YAML seed config.'
-      description 'Persistent JSON overlay of runtime edits (MCP servers, roles, providers) on top of the YAML seed config. Validates each change, writes the file atomically, and returns the new effective config.'
-      technology '1 files, 11 symbols'
+      summary 'Persistent JSON overlay of runtime edits (MCP servers, roles, providers, virtual-key namespace and tool scopes) on top of the YAML seed config.'
+      description 'Persistent JSON overlay of runtime edits (MCP servers, roles, providers, virtual-key namespace and tool scopes) on top of the YAML seed config. Validates each change, writes the file atomically, and returns the new effective config. Also exports seed plus overlay as a secret-free YAML and reports drift between them.'
+      technology '3 files, 18 symbols'
     }
     ui = component 'Ui' {
       summary 'Server-rendered control panel at /ui (one embedded HTML template with inline JS) showing roles, providers, MCP namespaces and health, with admin forms that call the admin API.'
@@ -51,7 +51,7 @@ model {
   }
 
   Waygate.cli -[uses]-> Waygate.config {
-    description 'imports (1)'
+    description 'imports (2)'
   }
   Waygate.health -[uses]-> Waygate.config {
     description 'imports (2)'
@@ -63,7 +63,7 @@ model {
     description 'imports (1)'
   }
   Waygate.server -[uses]-> Waygate.config {
-    description 'imports (2)'
+    description 'imports (3)'
   }
   Waygate.server -[uses]-> Waygate.health {
     description 'imports (1)'
@@ -75,13 +75,13 @@ model {
     description 'imports (2)'
   }
   Waygate.server -[uses]-> Waygate.state {
-    description 'imports (1)'
+    description 'imports (2)'
   }
   Waygate.server -[uses]-> Waygate.ui {
     description 'imports (1)'
   }
   Waygate.state -[uses]-> Waygate.config {
-    description 'imports (1)'
+    description 'imports (3)'
   }
   Waygate.ui -[uses]-> Waygate.config {
     description 'imports (1)'
@@ -111,29 +111,43 @@ model {
     description 'imports (1)'
   }
   Waygate.waygate -[uses]-> Waygate.state {
-    description 'imports (1)'
+    description 'imports (2)'
   }
 }
 
 views {
   view index {
-    title 'Waygate — L4 Components (1/3)'
-    description 'Config, Mcp, Server, Health, Ui, Cli and their direct dependencies'
-    include Waygate.config, Waygate.mcp, Waygate.server, Waygate.health, Waygate.ui, Waygate.cli, Waygate.router
+    title 'Waygate — L4 Components (1/5)'
+    description 'Config, Mcp, Server, State, Waygate and their direct dependencies'
+    include Waygate.config, Waygate.mcp, Waygate.server, Waygate.state, Waygate.waygate
     autoLayout TopBottom
   }
 
   view slice_2 {
-    title 'Waygate — L4 Components (2/3)'
-    description 'Waygate, Router, State and their direct dependencies'
-    include Waygate.waygate, Waygate.router, Waygate.state, Waygate.server, Waygate.config
+    title 'Waygate — L4 Components (2/5)'
+    description 'Health, Ui and their direct dependencies'
+    include Waygate.health, Waygate.ui, Waygate.config, Waygate.server
     autoLayout TopBottom
   }
 
   view slice_3 {
-    title 'Waygate — L4 Components (3/3)'
+    title 'Waygate — L4 Components (3/5)'
+    description 'Router and their direct dependencies'
+    include Waygate.router, Waygate.server, Waygate.config
+    autoLayout TopBottom
+  }
+
+  view slice_4 {
+    title 'Waygate — L4 Components (4/5)'
+    description 'Cli and their direct dependencies'
+    include Waygate.cli, Waygate.config, Waygate.waygate
+    autoLayout TopBottom
+  }
+
+  view slice_5 {
+    title 'Waygate — L4 Components (5/5)'
     description 'Import links not drawn on the other views'
-    include Waygate.waygate, Waygate.cli, Waygate.health, Waygate.mcp
+    include Waygate.ui, Waygate.mcp, Waygate.waygate, Waygate.health, Waygate.router
     autoLayout TopBottom
   }
 }
