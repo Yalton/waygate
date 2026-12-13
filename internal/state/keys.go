@@ -47,7 +47,7 @@ func (s *Store) KeyView(name string) (config.KeyView, error) {
 func (s *Store) PutKeyScope(name string, patch config.KeyScope) (*config.Config, error) {
 	name = strings.TrimSpace(name)
 	if patch.IsZero() {
-		return nil, errors.New("nothing to change: set allowed_namespaces or allowed_tools")
+		return nil, errors.New("nothing to change: set allowed_namespaces, allowed_tools or allowed_tool_args")
 	}
 	if err := patch.Validate(); err != nil {
 		return nil, err
@@ -73,6 +73,9 @@ func (s *Store) PutKeyScope(name string, patch config.KeyScope) (*config.Config,
 	}
 	if patch.AllowedTools != nil {
 		scope.AllowedTools = append([]string(nil), patch.AllowedTools...)
+	}
+	if patch.AllowedToolArgs != nil {
+		scope.AllowedToolArgs = patch.AllowedToolArgs.Clone()
 	}
 	next.KeyScopes[name] = scope
 	return s.commitLocked(next)

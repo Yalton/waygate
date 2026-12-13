@@ -95,6 +95,24 @@ type KeyRow struct {
 	// Runtime is true for a key created through the admin API rather than
 	// defined in waygate.yaml; only such keys can be deleted from the UI.
 	Runtime bool `json:"runtime"`
+	// ToolEntries is set when the key has argument limits: its tools, each
+	// with the limits on its arguments, so a limit shows on its own tool.
+	ToolEntries []ToolEntry `json:"-"`
+	// ToolsAll is true when the key may reach every tool (the list is empty
+	// or "*"), shown before any limited tools.
+	ToolsAll bool `json:"-"`
+}
+
+// ToolEntry is one tool in the Keys panel with its argument limits.
+type ToolEntry struct {
+	Name   string
+	Limits []ArgLimit
+}
+
+// ArgLimit is one limited argument: it must be one of Values.
+type ArgLimit struct {
+	Arg    string
+	Values []string
 }
 
 // PageData holds the view model rendered into templates/index.html.
@@ -311,6 +329,9 @@ func keyRows(views []config.KeyView, roles map[string]config.RoleConfig) []KeyRo
 			NoRoles:    noRoles,
 			Runtime:    v.Source == config.KeySourceRuntime,
 		})
+		if len(v.AllowedToolArgs) > 0 {
+			rows[len(rows)-1].ToolEntries, rows[len(rows)-1].ToolsAll = toolEntries(v.AllowedTools, v.AllowedToolArgs)
+		}
 	}
 	return rows
 }
@@ -364,4 +385,40 @@ func sortedCopy(list []string) []string {
 	out := append([]string(nil), list...)
 	sort.Strings(out)
 	return out
+}
+
+// toolEntries lists a key's tools with their argument limits; limited tools
+// not in the tool list (a key allowed every tool) come after it.
+func toolEntries(tools []string, limits config.ToolArgLimits) ([]ToolEntry, bool) {
+	all := len(tools) == 0
+	names := []string{}
+	seen := map[string]bool{}
+	for _, t := range sortedCopy(tools) {
+		if t == "*" {
+			all = true
+			continue
+		}
+		names = append(names, t)
+		seen[t] = true
+	}
+	for _, t := range limits.Tools() {
+		if !seen[t] {
+			names = append(names, t)
+		}
+	}
+	out := make([]ToolEntry, 0, len(names))
+	for _, name := range names {
+		e := ToolEntry{Name: name}
+		args := limits[name]
+		argNames := make([]string, 0, len(args))
+		for a := range args {
+			argNames = append(argNames, a)
+		}
+		sort.Strings(argNames)
+		for _, a := range argNames {
+			e.Limits = append(e.Limits, ArgLimit{Arg: a, Values: args[a]})
+		}
+		out = append(out, e)
+	}
+	return out, all
 }

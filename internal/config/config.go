@@ -50,6 +50,9 @@ type VirtualKey struct {
 	// namespace, or "*". Empty means no tool limit beyond AllowedNamespaces.
 	// With a list, a namespace's resources and prompts need "<namespace>__*".
 	AllowedTools []string `yaml:"allowed_tools,omitempty"`
+	// AllowedToolArgs limits the values the key may pass to single tools;
+	// see ToolArgLimits.
+	AllowedToolArgs ToolArgLimits `yaml:"allowed_tool_args,omitempty"`
 }
 
 // AllowsRole reports whether this virtual key is permitted to call role.
@@ -405,6 +408,9 @@ func (c *Config) Validate() error {
 			}
 			seenKeys[id] = struct{}{}
 		}
+		if err := vk.AllowedToolArgs.Validate(); err != nil {
+			errs = append(errs, fmt.Errorf("auth.virtual_keys[%d] (%s): %w", i, vk.Name, err))
+		}
 		for _, entry := range vk.AllowedTools {
 			if !validAllowedTool(entry) {
 				errs = append(errs, fmt.Errorf("auth.virtual_keys[%d] (%s): allowed_tools entry %q must be \"*\", \"<namespace>__*\" or \"<namespace>__<tool>\"", i, vk.Name, entry))
@@ -483,6 +489,7 @@ func (c *Config) Clone() *Config {
 			if vk.AllowedTools != nil {
 				vkCopy.AllowedTools = append([]string(nil), vk.AllowedTools...)
 			}
+			vkCopy.AllowedToolArgs = vk.AllowedToolArgs.Clone()
 			cp.Auth.VirtualKeys[i] = vkCopy
 		}
 	}

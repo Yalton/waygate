@@ -78,7 +78,7 @@ func (s *Server) handleAdminPutKey(w http.ResponseWriter, r *http.Request) {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&patch); err != nil {
-		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid json (only allowed_namespaces and allowed_tools may change): "+err.Error())
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid json (only allowed_namespaces, allowed_tools and allowed_tool_args may change): "+err.Error())
 		return
 	}
 	name := r.PathValue("name")

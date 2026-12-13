@@ -325,6 +325,8 @@ func TestKeysPanelRuntimeKeys(t *testing.T) {
 	views := []config.KeyView{
 		{Name: "yaml-key", AllowedRoles: []string{"*"}, AllowedNamespaces: []string{"*"}, Source: config.KeySourceConfig},
 		{Name: "picker", AllowedRoles: []string{"none"}, AllowedNamespaces: []string{"opmodel"}, Source: config.KeySourceRuntime},
+		{Name: "supervisor", AllowedRoles: []string{"none"}, AllowedNamespaces: []string{"vapula"}, AllowedTools: []string{"vapula__add_label"},
+			AllowedToolArgs: config.ToolArgLimits{"vapula__add_label": {"label": {"agent:hands-on"}}}, Source: config.KeySourceConfig},
 	}
 	h := Handler(DataProvider{
 		Config:       &config.Config{MCP: config.MCPConfig{Servers: map[string]config.MCPServerConfig{"opmodel": {}}}},
@@ -336,12 +338,24 @@ func TestKeysPanelRuntimeKeys(t *testing.T) {
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ui", nil))
 	body := rec.Body.String()
-	for _, want := range []string{"+ New Key", `id="new-key-modal"`, `id="key-secret-modal"`, "created here", `"runtime":true`} {
+	for _, want := range []string{"+ New Key", `id="new-key-modal"`, `id="key-secret-modal"`, "created here", `"runtime":true`, `<div class="limited-tool"><code>vapula__add_label</code> <span class="limit-text">label must be <code class="limit-value">agent:hands-on</code></span></div>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("keys panel missing %q", want)
 		}
 	}
 	if n := strings.Count(body, "deleteKey(this.dataset.key)"); n != 1 {
 		t.Errorf("Delete buttons = %d, want 1 (runtime key only)", n)
+	}
+}
+
+func TestToolEntriesPutsLimitsOnTheirTool(t *testing.T) {
+	limits := config.ToolArgLimits{"v__add_label": {"label": {"a", "b"}}}
+	got, all := toolEntries([]string{"v__show", "v__add_label"}, limits)
+	if all || len(got) != 2 || got[0].Name != "v__add_label" || len(got[0].Limits) != 1 || strings.Join(got[0].Limits[0].Values, ",") != "a,b" || got[1].Limits != nil {
+		t.Fatalf("entries = %+v all=%v", got, all)
+	}
+	got, all = toolEntries(nil, limits)
+	if !all || len(got) != 1 || got[0].Name != "v__add_label" {
+		t.Fatalf("all-tools key: entries = %+v all=%v", got, all)
 	}
 }

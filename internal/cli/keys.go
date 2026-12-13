@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/waygate-ai/waygate/internal/config"
@@ -20,6 +21,7 @@ const keyUsage = `usage: waygate key <list|show|grant|revoke|set|reset|create|de
   grant  <name> <namespace>...           add MCP namespaces to the key (spaces or commas)
   revoke <name> <namespace>...           remove MCP namespaces from the key
   set    <name> [--namespaces a,b] [--tools ns__tool,...]   replace the lists ("*" for all)
+         [--tool-arg ns__tool.arg=v1,v2 ...]   replace argument limits (repeat; "none" clears them)
   reset  <name>                          drop runtime scope changes
   create <name> --roles a,b --namespaces a,b [--tools ns__tool,...] [--secret-file PATH]
                                          new key; its secret is shown once (or written to PATH, mode 0600)
@@ -45,6 +47,8 @@ func RunKeyCommand(args []string, in io.Reader, out io.Writer) error {
 	tools := fs.String("tools", "", "Comma-separated tools (set, create)")
 	roles := fs.String("roles", "", "Comma-separated model roles (create)")
 	secretFile := fs.String("secret-file", "", "Write the new key's secret to this file, mode 0600 (create)")
+	var toolArgs toolArgFlag
+	fs.Var(&toolArgs, "tool-arg", `Limit a tool argument: ns__tool.arg=v1,v2 (set; repeat; "none" clears)`)
 	if err := fs.Parse(reorderFlagsFirst(rest, map[string]bool{"json": true})); err != nil {
 		return err
 	}
@@ -118,8 +122,11 @@ func RunKeyCommand(args []string, in io.Reader, out io.Writer) error {
 		if *tools != "" {
 			patch.AllowedTools = splitList(*tools)
 		}
+		if toolArgs.set {
+			patch.AllowedToolArgs = toolArgs.limits
+		}
 		if patch.IsZero() {
-			return errors.New("set needs --namespaces and/or --tools")
+			return errors.New("set needs --namespaces, --tools and/or --tool-arg")
 		}
 		return putKey(c, out, pos[0], patch, *asJSON)
 
@@ -247,6 +254,17 @@ func printKey(out io.Writer, k config.KeyView) {
 	}
 	fmt.Fprintf(out, "%s%s\n  roles:      %s\n  namespaces: %s\n  tools:      %s\n",
 		k.Name, mark, listOrAll(k.AllowedRoles), listOrAll(k.AllowedNamespaces), listOrAll(k.AllowedTools))
+	for _, tool := range k.AllowedToolArgs.Tools() {
+		args := k.AllowedToolArgs[tool]
+		names := make([]string, 0, len(args))
+		for n := range args {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		for _, n := range names {
+			fmt.Fprintf(out, "  limit:      %s.%s = %s\n", tool, n, strings.Join(args[n], ", "))
+		}
+	}
 }
 
 func listOrAll(s []string) string {
@@ -361,4 +379,38 @@ func hashSecret(in io.Reader, out io.Writer) error {
 	}
 	_, err = fmt.Fprintln(out, config.HashKey(secret))
 	return err
+}
+
+// toolArgFlag collects repeated --tool-arg ns__tool.arg=v1,v2 values into
+// argument limits. "none" yields an empty map, which clears the limits.
+type toolArgFlag struct {
+	limits config.ToolArgLimits
+	set    bool
+}
+
+func (f *toolArgFlag) String() string { return "" }
+
+func (f *toolArgFlag) Set(v string) error {
+	if f.limits == nil {
+		f.limits = config.ToolArgLimits{}
+	}
+	f.set = true
+	if strings.TrimSpace(v) == "none" {
+		return nil
+	}
+	spec, values, ok := strings.Cut(v, "=")
+	dot := strings.LastIndex(spec, ".")
+	if !ok || dot <= 0 || dot == len(spec)-1 {
+		return fmt.Errorf("--tool-arg %q must look like ns__tool.arg=v1,v2", v)
+	}
+	tool, arg := strings.TrimSpace(spec[:dot]), strings.TrimSpace(spec[dot+1:])
+	vals := splitList(values)
+	if len(vals) == 0 {
+		return fmt.Errorf("--tool-arg %q allows no value", v)
+	}
+	if f.limits[tool] == nil {
+		f.limits[tool] = map[string][]string{}
+	}
+	f.limits[tool][arg] = vals
+	return nil
 }

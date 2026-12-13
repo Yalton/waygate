@@ -62,6 +62,15 @@ waygate key set paperclip --tools 'vapula__submit_job,agora__*'
 waygate key reset paperclip                # back to waygate.yaml
 ```
 
+A key can also be held to fixed values for one tool's arguments. Here the key may call `vapula__add_label` only with `label` set to `agent:hands-on`:
+
+```bash
+waygate key set supervisor --tool-arg vapula__add_label.label=agent:hands-on
+waygate key set supervisor --tool-arg none   # clear the limits
+```
+
+In `waygate.yaml` the same limit is `allowed_tool_args: {vapula__add_label: {label: [agent:hands-on]}}`. Each listed argument must be present as one of its allowed strings; any other call is refused (JSON-RPC -32003) before it reaches the upstream. `tools/list` shows the allowed values as an `enum`. The limit names one tool exactly, with no `*`; the tool must still be allowed by `allowed_tools`.
+
 Add `--json` for machine-readable output. Errors exit 1.
 
 ### Create a key

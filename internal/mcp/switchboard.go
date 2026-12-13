@@ -387,6 +387,9 @@ func (s *Switchboard) rpcToolsList(ctx context.Context, req JSONRPCRequest, vk *
 			if !ToolAllowed(vk, ns, t.Name) {
 				continue
 			}
+			if vk != nil {
+				t.InputSchema = limitToolSchema(t.InputSchema, vk.AllowedToolArgs.For(ns, t.Name))
+			}
 			t.Name = PrefixName(ns, t.Name)
 			tools = append(tools, t)
 		}
@@ -444,6 +447,11 @@ func (s *Switchboard) rpcToolsCall(ctx context.Context, req JSONRPCRequest, vk *
 	}
 	if !ToolAllowed(vk, ns, localName) {
 		return marshalRPCError(req.ID, -32003, fmt.Sprintf("tool %q is not allowed for this virtual key", PrefixName(ns, localName)))
+	}
+	if vk != nil {
+		if err := vk.CheckToolArgs(ns, localName, params.Arguments); err != nil {
+			return marshalRPCError(req.ID, -32003, fmt.Sprintf("tool %q: %v", PrefixName(ns, localName), err))
+		}
 	}
 	forwardParams, _ := json.Marshal(map[string]any{
 		"name":      localName,
