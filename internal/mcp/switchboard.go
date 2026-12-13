@@ -453,7 +453,7 @@ func (s *Switchboard) rpcToolsCall(ctx context.Context, req JSONRPCRequest, vk *
 	if err != nil {
 		return marshalRPCError(req.ID, -32000, err.Error())
 	}
-	return marshalRawRPCResult(req.ID, res)
+	return marshalRawRPCResult(req.ID, normalizeToolResult(res))
 }
 
 // rpcResourcesList handles the MCP resources/list method.

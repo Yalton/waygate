@@ -26,7 +26,7 @@ model {
     mcp = component 'Mcp' {
       summary 'MCP switchboard: runs Streamable HTTP and stdio upstreams, caches their tool lists, prefixes names as <namespace>__<tool>, enforces per-key namespace access, …'
       description 'MCP switchboard: runs Streamable HTTP and stdio upstreams, caches their tool lists, prefixes names as <namespace>__<tool>, enforces per-key namespace access, and answers the aggregated JSON-RPC methods for /mcp.'
-      technology '5 files, 38 symbols'
+      technology '6 files, 38 symbols'
     }
     router = component 'Router' {
       summary 'Role-based model routing on Bifrost: maps role names to provider/model targets with fallbacks, per-role default params and priority-header key selection, …'
