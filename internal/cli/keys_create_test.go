@@ -76,3 +76,38 @@ func TestKeyHash(t *testing.T) {
 		t.Fatal("hash of an empty secret should fail")
 	}
 }
+
+func TestKeySetToolArg(t *testing.T) {
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		body = nil
+		_ = json.Unmarshal(b, &body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"key":{"name":"supervisor","allowed_roles":[],"allowed_namespaces":["vapula"],"allowed_tools":["vapula__add_label"],"allowed_tool_args":{"vapula__add_label":{"label":["agent:hands-on"]}},"overridden":["allowed_tool_args"],"source":"waygate.yaml"}}`)
+	}))
+	defer srv.Close()
+	var out bytes.Buffer
+	if err := RunKeyCommand([]string{"set", "supervisor", "--url", srv.URL, "--admin-token", "a",
+		"--tool-arg", "vapula__add_label.label=agent:hands-on"}, nil, &out); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(body)
+	if string(raw) != `{"allowed_tool_args":{"vapula__add_label":{"label":["agent:hands-on"]}}}` {
+		t.Fatalf("request = %s", raw)
+	}
+	if !strings.Contains(out.String(), "limit:      vapula__add_label.label = agent:hands-on") {
+		t.Fatalf("output = %s", out.String())
+	}
+	if err := RunKeyCommand([]string{"set", "supervisor", "--url", srv.URL, "--admin-token", "a", "--tool-arg", "none"}, nil, &out); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := json.Marshal(body); string(raw) != `{"allowed_tool_args":{}}` {
+		t.Fatalf("clear request = %s", raw)
+	}
+	for _, bad := range []string{"vapula__add_label=agent", "vapula__add_label.label=", ".label=x"} {
+		if err := RunKeyCommand([]string{"set", "s", "--url", srv.URL, "--admin-token", "a", "--tool-arg", bad}, nil, &out); err == nil {
+			t.Errorf("--tool-arg %q accepted", bad)
+		}
+	}
+}

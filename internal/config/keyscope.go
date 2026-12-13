@@ -15,11 +15,14 @@ import (
 type KeyScope struct {
 	AllowedNamespaces []string `json:"allowed_namespaces,omitempty" yaml:"allowed_namespaces,omitempty"`
 	AllowedTools      []string `json:"allowed_tools,omitempty" yaml:"allowed_tools,omitempty"`
+	// AllowedToolArgs replaces the key's argument limits; an empty map
+	// removes them.
+	AllowedToolArgs ToolArgLimits `json:"allowed_tool_args" yaml:"allowed_tool_args,omitempty"`
 }
 
 // IsZero reports whether the scope overrides nothing.
 func (s KeyScope) IsZero() bool {
-	return s.AllowedNamespaces == nil && s.AllowedTools == nil
+	return s.AllowedNamespaces == nil && s.AllowedTools == nil && s.AllowedToolArgs == nil
 }
 
 // Clone returns a deep copy of s.
@@ -31,6 +34,7 @@ func (s KeyScope) Clone() KeyScope {
 	if s.AllowedTools != nil {
 		out.AllowedTools = append([]string(nil), s.AllowedTools...)
 	}
+	out.AllowedToolArgs = s.AllowedToolArgs.Clone()
 	return out
 }
 
@@ -53,6 +57,9 @@ func (s KeyScope) Validate() error {
 			errs = append(errs, fmt.Errorf(`allowed_tools entry %q must be "*", "<namespace>__*" or "<namespace>__<tool>"`, entry))
 		}
 	}
+	if err := s.AllowedToolArgs.Validate(); err != nil {
+		errs = append(errs, err)
+	}
 	return errors.Join(errs...)
 }
 
@@ -64,6 +71,9 @@ func (s KeyScope) ApplyTo(vk VirtualKey) VirtualKey {
 	if s.AllowedTools != nil {
 		vk.AllowedTools = append([]string(nil), s.AllowedTools...)
 	}
+	if s.AllowedToolArgs != nil {
+		vk.AllowedToolArgs = s.AllowedToolArgs.Clone()
+	}
 	return vk
 }
 
@@ -73,6 +83,8 @@ type KeyView struct {
 	AllowedRoles      []string `json:"allowed_roles"`
 	AllowedNamespaces []string `json:"allowed_namespaces"`
 	AllowedTools      []string `json:"allowed_tools"`
+	// AllowedToolArgs lists per-tool argument limits; empty when none.
+	AllowedToolArgs ToolArgLimits `json:"allowed_tool_args"`
 	// Overridden lists the fields changed at runtime (state file) rather
 	// than taken from waygate.yaml.
 	Overridden []string `json:"overridden"`
@@ -95,6 +107,7 @@ func ViewKey(vk VirtualKey, override KeyScope) KeyView {
 		AllowedRoles:      nonNil(vk.AllowedRoles),
 		AllowedNamespaces: nonNil(vk.AllowedNamespaces),
 		AllowedTools:      nonNil(vk.AllowedTools),
+		AllowedToolArgs:   vk.AllowedToolArgs.Clone(),
 		Overridden:        []string{},
 		Source:            KeySourceConfig,
 	}
@@ -103,6 +116,12 @@ func ViewKey(vk VirtualKey, override KeyScope) KeyView {
 	}
 	if override.AllowedTools != nil {
 		v.Overridden = append(v.Overridden, "allowed_tools")
+	}
+	if override.AllowedToolArgs != nil {
+		v.Overridden = append(v.Overridden, "allowed_tool_args")
+	}
+	if v.AllowedToolArgs == nil {
+		v.AllowedToolArgs = ToolArgLimits{}
 	}
 	return v
 }

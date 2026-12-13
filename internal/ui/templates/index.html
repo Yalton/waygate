@@ -236,7 +236,12 @@
     }
     .keys-table td.scope-list code { display: inline-block; margin: 1px 0; max-width: 100%; overflow-wrap: break-word; }
     .keys-table td.scope-list > div { display: flex; flex-wrap: wrap; gap: 4px; }
+    .keys-table td.scope-list .tool-chips { display: flex; flex-wrap: wrap; gap: 4px; }
     .scope-all { color: var(--muted); font-style: italic; }
+    .keys-table td.scope-list .limited-tool { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding: 5px 8px; border: 1px solid var(--border); border-left: 3px solid var(--muted); border-radius: 6px; background: rgba(148, 163, 184, 0.06); }
+    .limit-text { font-size: 0.82rem; color: var(--muted); }
+    .limit-text::before { content: "\21B3\00a0"; }
+    .keys-table td.scope-list code.limit-value { color: var(--text); font-weight: 700; }
     .keys-note, .table-note { font-size: 0.82rem; color: var(--muted); margin: 12px 0 0; line-height: 1.5; }
     .modal-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
     .test-box {
