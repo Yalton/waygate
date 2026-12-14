@@ -28,9 +28,12 @@ jobs:
       - name: arc gate (pull request)
         if: github.event_name == 'pull_request'
         env:
+          NO_LEAKS_NAMES: ${{ secrets.NO_LEAKS_NAMES }} # the owner's names for arc's leaks check; never committed
           BASE_REF: ${{ github.base_ref }}
           ARC_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'arch-approved') && '1' || '0' }}
         run: arc gate --base "origin/$BASE_REF"
       - name: arc gate (whole tree)
         if: github.event_name != 'pull_request'
+        env:
+          NO_LEAKS_NAMES: ${{ secrets.NO_LEAKS_NAMES }} # the owner's names for arc's leaks check; never committed
         run: arc gate --all
