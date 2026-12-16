@@ -23,12 +23,13 @@ type StdioUpstream struct {
 
 	nextID atomic.Int64
 
-	startMu sync.Mutex
-	cmd     *exec.Cmd
-	stdin   io.WriteCloser
-	writeMu sync.Mutex
-	started bool
-	closed  bool
+	startMu        sync.Mutex
+	cmd            *exec.Cmd
+	stdin          io.WriteCloser
+	writeMu        sync.Mutex
+	started        bool
+	closed         bool
+	onToolsChanged func()
 
 	pendingMu sync.Mutex
 	pending   map[int64]chan JSONRPCResponse
@@ -46,6 +47,21 @@ func NewStdioUpstream(namespace string, cfg config.MCPServerConfig) *StdioUpstre
 
 func (u *StdioUpstream) Namespace() string { return u.namespace }
 func (u *StdioUpstream) Transport() string { return "stdio" }
+
+func (u *StdioUpstream) setToolsChangedHandler(fn func()) {
+	u.startMu.Lock()
+	u.onToolsChanged = fn
+	u.startMu.Unlock()
+}
+
+func (u *StdioUpstream) notifyToolsChanged() {
+	u.startMu.Lock()
+	fn := u.onToolsChanged
+	u.startMu.Unlock()
+	if fn != nil {
+		fn()
+	}
+}
 
 func (u *StdioUpstream) Close() error {
 	u.startMu.Lock()
@@ -126,16 +142,31 @@ func (u *StdioUpstream) readLoop(stdout io.Reader) {
 		if len(line) == 0 {
 			continue
 		}
-		var resp JSONRPCResponse
-		if err := json.Unmarshal(line, &resp); err != nil {
+		var msg struct {
+			JSONRPC string          `json:"jsonrpc"`
+			ID      json.RawMessage `json:"id,omitempty"`
+			Method  string          `json:"method,omitempty"`
+			Result  json.RawMessage `json:"result,omitempty"`
+			Error   *JSONRPCError   `json:"error,omitempty"`
+		}
+		if err := json.Unmarshal(line, &msg); err != nil {
 			continue
 		}
-		if len(resp.ID) == 0 {
+		if len(msg.ID) == 0 || string(msg.ID) == "null" {
+			if msg.Method == "notifications/tools/list_changed" {
+				u.notifyToolsChanged()
+			}
 			continue
 		}
 		var id int64
-		if err := json.Unmarshal(resp.ID, &id); err != nil {
+		if err := json.Unmarshal(msg.ID, &id); err != nil {
 			continue
+		}
+		resp := JSONRPCResponse{
+			JSONRPC: msg.JSONRPC,
+			ID:      msg.ID,
+			Result:  msg.Result,
+			Error:   msg.Error,
 		}
 		u.pendingMu.Lock()
 		ch, ok := u.pending[id]
@@ -149,7 +180,12 @@ func (u *StdioUpstream) readLoop(stdout io.Reader) {
 	}
 	u.startMu.Lock()
 	u.started = false
+	closed := u.closed
+	fn := u.onToolsChanged
 	u.startMu.Unlock()
+	if !closed && fn != nil {
+		fn()
+	}
 	u.failAllPending(errors.New("stdio subprocess exited"))
 }
 

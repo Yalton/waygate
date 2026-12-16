@@ -113,6 +113,12 @@ roles:
 
 # Unified Streamable HTTP MCP Switchboard (/mcp and /api/v1/catalog)
 mcp:
+  # How long an aggregated tools/list result is cached per upstream server.
+  # A namespace's cached list is also dropped when a new client session
+  # allowed to access that namespace starts (initialize on /mcp), when the
+  # upstream sends notifications/tools/list_changed or resets its session, and
+  # when servers are added or removed at runtime, so an upstream schema change
+  # reaches any session that starts after it without waiting for the TTL.
   tool_cache_ttl: 60s
   servers:
     docs:
