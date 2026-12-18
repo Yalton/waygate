@@ -2,14 +2,43 @@ package mcp
 
 import (
 	"encoding/json"
+	"regexp"
 	"sort"
+
+	"github.com/waygate-ai/waygate/internal/config"
 )
 
+// stringConstraint describes a string limited to allowed values: an "enum"
+// when every value is exact, else "anyOf" an enum and one "^prefix" pattern
+// per prefix value.
+func stringConstraint(allowed []string) map[string]any {
+	var exact, alts []any
+	for _, a := range allowed {
+		if text, prefix := config.PrefixValue(a); prefix {
+			alts = append(alts, map[string]any{"pattern": "^" + regexp.QuoteMeta(text)})
+		} else {
+			exact = append(exact, a)
+		}
+	}
+	out := map[string]any{"type": "string"}
+	if len(alts) == 0 {
+		out["enum"] = exact
+		return out
+	}
+	if len(exact) > 0 {
+		alts = append([]any{map[string]any{"enum": exact}}, alts...)
+	}
+	out["anyOf"] = alts
+	return out
+}
+
 // limitToolSchema shows a key's argument limits in a tool's inputSchema, so
-// a model sees which values it may send: each limited argument gets an
-// "enum" of its allowed strings and becomes required. Waygate still checks
-// every call; this only describes the limit. On a schema it cannot read, the
-// schema is returned unchanged.
+// a model sees which values it may send. A limited string argument gets an
+// "enum" of its allowed strings (or "anyOf" enum and "^prefix" patterns when
+// a value is a prefix) and becomes required. A limited array argument
+// ("labels[]") gets the same constraint on its "items" and stays optional.
+// Waygate still checks every call; this only describes the limit. On a
+// schema it cannot read, the schema is returned unchanged.
 func limitToolSchema(schema json.RawMessage, limits map[string][]string) json.RawMessage {
 	if len(limits) == 0 {
 		return schema
@@ -35,14 +64,23 @@ func limitToolSchema(schema json.RawMessage, limits map[string][]string) json.Ra
 		}
 	}
 	for name, allowed := range limits {
-		prop, _ := props[name].(map[string]any)
+		base, isArray := config.ArrayArg(name)
+		prop, _ := props[base].(map[string]any)
 		if prop == nil {
 			prop = map[string]any{}
 		}
-		prop["type"] = "string"
-		prop["enum"] = append([]string(nil), allowed...)
-		props[name] = prop
-		required[name] = true
+		if isArray {
+			prop["type"] = "array"
+			prop["items"] = stringConstraint(allowed)
+		} else {
+			delete(prop, "anyOf")
+			delete(prop, "enum")
+			for k, v := range stringConstraint(allowed) {
+				prop[k] = v
+			}
+			required[base] = true
+		}
+		props[base] = prop
 	}
 	s["properties"] = props
 	names := make([]string, 0, len(required))

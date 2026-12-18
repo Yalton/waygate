@@ -21,7 +21,8 @@ const keyUsage = `usage: waygate key <list|show|grant|revoke|set|reset|create|de
   grant  <name> <namespace>...           add MCP namespaces to the key (spaces or commas)
   revoke <name> <namespace>...           remove MCP namespaces from the key
   set    <name> [--namespaces a,b] [--tools ns__tool,...]   replace the lists ("*" for all)
-         [--tool-arg ns__tool.arg=v1,v2 ...]   replace argument limits (repeat; "none" clears them)
+         [--tool-arg ns__tool.arg=v1,v2 ...]   replace argument limits (repeat; "none" clears them;
+                                               "v*" is a prefix, "arg[]" limits each element of an array)
   reset  <name>                          drop runtime scope changes
   create <name> --roles a,b --namespaces a,b [--tools ns__tool,...] [--secret-file PATH]
                                          new key; its secret is shown once (or written to PATH, mode 0600)
