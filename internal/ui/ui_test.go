@@ -325,8 +325,11 @@ func TestKeysPanelRuntimeKeys(t *testing.T) {
 	views := []config.KeyView{
 		{Name: "yaml-key", AllowedRoles: []string{"*"}, AllowedNamespaces: []string{"*"}, Source: config.KeySourceConfig},
 		{Name: "picker", AllowedRoles: []string{"none"}, AllowedNamespaces: []string{"opmodel"}, Source: config.KeySourceRuntime},
-		{Name: "supervisor", AllowedRoles: []string{"none"}, AllowedNamespaces: []string{"vapula"}, AllowedTools: []string{"vapula__add_label"},
-			AllowedToolArgs: config.ToolArgLimits{"vapula__add_label": {"label": {"agent:hands-on"}}}, Source: config.KeySourceConfig},
+		{Name: "supervisor", AllowedRoles: []string{"none"}, AllowedNamespaces: []string{"vapula"}, AllowedTools: []string{"vapula__add_label", "vapula__create_bead"},
+			AllowedToolArgs: config.ToolArgLimits{
+				"vapula__add_label":   {"label": {"agent:hands-on"}},
+				"vapula__create_bead": {"labels[]": {"order:*", "needs:owner"}, "parent!": nil},
+			}, Source: config.KeySourceConfig},
 	}
 	h := Handler(DataProvider{
 		Config:       &config.Config{MCP: config.MCPConfig{Servers: map[string]config.MCPServerConfig{"opmodel": {}}}},
@@ -338,7 +341,9 @@ func TestKeysPanelRuntimeKeys(t *testing.T) {
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ui", nil))
 	body := rec.Body.String()
-	for _, want := range []string{"+ New Key", `id="new-key-modal"`, `id="key-secret-modal"`, "created here", `"runtime":true`, `<div class="limited-tool"><code>vapula__add_label</code> <span class="limit-text">label must be <code class="limit-value">agent:hands-on</code></span></div>`} {
+	for _, want := range []string{"+ New Key", `id="new-key-modal"`, `id="key-secret-modal"`, "created here", `"runtime":true`, `<div class="limited-tool"><code>vapula__add_label</code> <span class="limit-text">label must be <code class="limit-value">agent:hands-on</code></span></div>`,
+		`<span class="limit-text">each labels must be <code class="limit-value">order:*</code> or <code class="limit-value">needs:owner</code></span>`,
+		`<span class="limit-text">parent not allowed</span>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("keys panel missing %q", want)
 		}

@@ -60,3 +60,16 @@ func TestToolArgFlagArrayForm(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestToolArgFlagForbiddenForm(t *testing.T) {
+	var f toolArgFlag
+	if err := f.Set("vapula__create_bead.parent!="); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := f.limits["vapula__create_bead"]["parent!"]; !ok || len(v) != 0 {
+		t.Fatalf("limits = %v", f.limits)
+	}
+	if err := f.Set("vapula__create_bead.parent!=x"); err == nil {
+		t.Fatal("values on a forbidden argument must be refused")
+	}
+}

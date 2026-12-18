@@ -113,6 +113,23 @@ type ToolEntry struct {
 type ArgLimit struct {
 	Arg    string
 	Values []string
+	// Each is set for an array-argument limit ("arg[]"): every element
+	// must be one of Values. Arg then holds the base name.
+	Each bool
+	// Forbidden is set for a forbidding limit ("arg!"): the argument may
+	// not be passed at all. Arg then holds the base name.
+	Forbidden bool
+}
+
+// argLimitView turns one tool argument limit into its display form.
+func argLimitView(name string, values []string) ArgLimit {
+	if base, ok := config.ForbiddenArg(name); ok {
+		return ArgLimit{Arg: base, Forbidden: true}
+	}
+	if base, ok := config.ArrayArg(name); ok {
+		return ArgLimit{Arg: base, Values: values, Each: true}
+	}
+	return ArgLimit{Arg: name, Values: values}
 }
 
 // PageData holds the view model rendered into templates/index.html.
@@ -416,7 +433,7 @@ func toolEntries(tools []string, limits config.ToolArgLimits) ([]ToolEntry, bool
 		}
 		sort.Strings(argNames)
 		for _, a := range argNames {
-			e.Limits = append(e.Limits, ArgLimit{Arg: a, Values: args[a]})
+			e.Limits = append(e.Limits, argLimitView(a, args[a]))
 		}
 		out = append(out, e)
 	}

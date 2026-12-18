@@ -37,6 +37,7 @@ func stringConstraint(allowed []string) map[string]any {
 // "enum" of its allowed strings (or "anyOf" enum and "^prefix" patterns when
 // a value is a prefix) and becomes required. A limited array argument
 // ("labels[]") gets the same constraint on its "items" and stays optional.
+// A forbidden argument ("parent!") is removed from the schema.
 // Waygate still checks every call; this only describes the limit. On a
 // schema it cannot read, the schema is returned unchanged.
 func limitToolSchema(schema json.RawMessage, limits map[string][]string) json.RawMessage {
@@ -64,6 +65,11 @@ func limitToolSchema(schema json.RawMessage, limits map[string][]string) json.Ra
 		}
 	}
 	for name, allowed := range limits {
+		if base, forbidden := config.ForbiddenArg(name); forbidden {
+			delete(props, base)
+			delete(required, base)
+			continue
+		}
 		base, isArray := config.ArrayArg(name)
 		prop, _ := props[base].(map[string]any)
 		if prop == nil {

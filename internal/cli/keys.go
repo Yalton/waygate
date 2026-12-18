@@ -22,7 +22,8 @@ const keyUsage = `usage: waygate key <list|show|grant|revoke|set|reset|create|de
   revoke <name> <namespace>...           remove MCP namespaces from the key
   set    <name> [--namespaces a,b] [--tools ns__tool,...]   replace the lists ("*" for all)
          [--tool-arg ns__tool.arg=v1,v2 ...]   replace argument limits (repeat; "none" clears them;
-                                               "v*" is a prefix, "arg[]" limits each element of an array)
+                                               "v*" is a prefix, "arg[]" limits each element of an array,
+                                               "arg!=" forbids the argument)
   reset  <name>                          drop runtime scope changes
   create <name> --roles a,b --namespaces a,b [--tools ns__tool,...] [--secret-file PATH]
                                          new key; its secret is shown once (or written to PATH, mode 0600)
@@ -406,7 +407,12 @@ func (f *toolArgFlag) Set(v string) error {
 	}
 	tool, arg := strings.TrimSpace(spec[:dot]), strings.TrimSpace(spec[dot+1:])
 	vals := splitList(values)
-	if len(vals) == 0 {
+	if _, forbidden := config.ForbiddenArg(arg); forbidden {
+		if len(vals) > 0 {
+			return fmt.Errorf("--tool-arg %q forbids the argument; give no values (ns__tool.arg!=)", v)
+		}
+		vals = []string{}
+	} else if len(vals) == 0 {
 		return fmt.Errorf("--tool-arg %q allows no value", v)
 	}
 	if f.limits[tool] == nil {

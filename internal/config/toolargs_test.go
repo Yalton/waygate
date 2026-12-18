@@ -107,11 +107,54 @@ func TestToolArgLimitsValidateArray(t *testing.T) {
 		{ToolArgLimits{"vapula__create_bead": {"labels[]": {"order:*", "needs:owner"}}}, ""},
 		{ToolArgLimits{"vapula__create_bead": {"[]": {"x"}}}, "blank argument name"},
 		{ToolArgLimits{"vapula__create_bead": {"labels[]": {"*"}}}, "would allow every value"},
-		{ToolArgLimits{"vapula__create_bead": {"labels[]": {"a"}, "labels": {"a"}}}, "both as a string and as an array"},
+		{ToolArgLimits{"vapula__create_bead": {"labels[]": {"a"}, "labels": {"a"}}}, "in more than one form"},
 	} {
 		err := tc.l.Validate()
 		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 			t.Errorf("%v: err = %v, want %q", tc.l, err, tc.want)
 		}
+	}
+}
+
+// waygate-cey: "parent!" forbids the argument; absent and null pass.
+func TestCheckToolArgsForbidden(t *testing.T) {
+	k := VirtualKey{AllowedToolArgs: ToolArgLimits{"vapula__create_bead": {
+		"labels[]": {"order:*"},
+		"parent!":  nil,
+	}}}
+	for args, ok := range map[string]bool{
+		`{"repo":"r","title":"t"}`:                                 true,
+		`{"repo":"r","title":"t","parent":null}`:                   true,
+		`{"repo":"r","title":"t","labels":["order:x"]}`:            true,
+		`{"repo":"r","title":"t","parent":"r-1"}`:                  false,
+		`{"repo":"r","title":"t","parent":""}`:                     false,
+		`{"repo":"r","title":"t","labels":["order:x"],"parent":1}`: false,
+	} {
+		if err := k.CheckToolArgs("vapula", "create_bead", json.RawMessage(args)); (err == nil) != ok {
+			t.Errorf("%s: err = %v, want ok=%v", args, err, ok)
+		}
+	}
+	for _, tc := range []struct {
+		l    ToolArgLimits
+		want string
+	}{
+		{ToolArgLimits{"vapula__create_bead": {"parent!": {}}}, ""},
+		{ToolArgLimits{"vapula__create_bead": {"parent!": {"x"}}}, "takes no values"},
+		{ToolArgLimits{"vapula__create_bead": {"parent!": nil, "parent": {"x"}}}, "more than one form"},
+		{ToolArgLimits{"vapula__create_bead": {"!": nil}}, "blank argument name"},
+	} {
+		err := tc.l.Validate()
+		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("%v: err = %v, want %q", tc.l, err, tc.want)
+		}
+	}
+	// A forbidden limit survives a JSON round trip (the state file).
+	raw, _ := json.Marshal(k.AllowedToolArgs.Clone())
+	var back ToolArgLimits
+	if err := json.Unmarshal(raw, &back); err != nil || back.Validate() != nil {
+		t.Fatalf("round trip %s: %v %v", raw, err, back.Validate())
+	}
+	if _, ok := back["vapula__create_bead"]["parent!"]; !ok {
+		t.Fatalf("round trip lost parent!: %s", raw)
 	}
 }
