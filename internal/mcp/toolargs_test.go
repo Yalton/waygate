@@ -112,3 +112,88 @@ func TestLimitToolSchemaWithoutSchema(t *testing.T) {
 		t.Fatalf("unlimited schema changed: %s", out)
 	}
 }
+
+// waygate-l1n: a key limited to labels with prefix order: may call
+// create_bead with labels ["order:cit-1"] and with no labels, and is refused
+// for ["fleet"] before the call reaches the upstream. tools/list narrows the
+// labels items and keeps labels optional.
+func TestArrayToolArgLimitOnCreateBead(t *testing.T) {
+	var calls atomic.Int32
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req JSONRPCRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if len(req.ID) == 0 {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		var result string
+		switch req.Method {
+		case "initialize":
+			result = `{"protocolVersion":"` + mcpProtocolVersion + `","capabilities":{}}`
+		case "tools/list":
+			result = `{"tools":[{"name":"create_bead","inputSchema":{"type":"object","properties":{"repo":{"type":"string"},"title":{"type":"string"},"labels":{"type":"array","description":"Labels to set","items":{"type":"string"}}},"required":["repo","title"]}}]}`
+		case "tools/call":
+			calls.Add(1)
+			result = `{"content":[{"type":"text","text":"ok"}]}`
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(JSONRPCResponse{JSONRPC: "2.0", ID: req.ID, Result: json.RawMessage(result)})
+	}))
+	defer up.Close()
+	sb := NewSwitchboard(config.MCPConfig{
+		ToolCacheTTL: time.Minute,
+		Servers:      map[string]config.MCPServerConfig{"vapula": {Transport: "http", URL: up.URL, TimeoutSeconds: 5}},
+	})
+	defer sb.Close()
+	vk := &config.VirtualKey{
+		Name:              "supervisor",
+		AllowedNamespaces: []string{"vapula"},
+		AllowedTools:      []string{"vapula__create_bead"},
+		AllowedToolArgs:   config.ToolArgLimits{"vapula__create_bead": {"labels[]": {"order:*", "needs:owner"}}},
+	}
+
+	resp := rpc(t, sb, vk, "tools/list", "")
+	var list struct {
+		Tools []Tool `json:"tools"`
+	}
+	_ = json.Unmarshal(resp.Result, &list)
+	if len(list.Tools) != 1 {
+		t.Fatalf("tools = %s", resp.Result)
+	}
+	var schema struct {
+		Properties map[string]map[string]any `json:"properties"`
+		Required   []string                  `json:"required"`
+	}
+	if err := json.Unmarshal(list.Tools[0].InputSchema, &schema); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(schema.Required, ",") != "repo,title" {
+		t.Errorf("labels must stay optional; required = %v", schema.Required)
+	}
+	items, _ := json.Marshal(schema.Properties["labels"]["items"])
+	if schema.Properties["labels"]["type"] != "array" || schema.Properties["labels"]["description"] != "Labels to set" ||
+		string(items) != `{"anyOf":[{"enum":["needs:owner"]},{"pattern":"^order:"}],"type":"string"}` {
+		t.Errorf("labels schema = %v items %s", schema.Properties["labels"], items)
+	}
+
+	for _, args := range []string{
+		`{"repo":"r","title":"t","labels":["order:cit-1"]}`,
+		`{"repo":"r","title":"t"}`,
+	} {
+		if r := rpc(t, sb, vk, "tools/call", `{"name":"vapula__create_bead","arguments":`+args+`}`); r.Error != nil {
+			t.Fatalf("%s refused: %+v", args, r.Error)
+		}
+	}
+	for _, args := range []string{
+		`{"repo":"r","title":"t","labels":["fleet"]}`,
+		`{"repo":"r","title":"t","labels":["order:cit-1","agent:vapula"]}`,
+	} {
+		bad := rpc(t, sb, vk, "tools/call", `{"name":"vapula__create_bead","arguments":`+args+`}`)
+		if bad.Error == nil || bad.Error.Code != -32003 {
+			t.Fatalf("%s: error = %+v", args, bad.Error)
+		}
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("upstream calls = %d, want 2 (refused calls must not reach it)", calls.Load())
+	}
+}

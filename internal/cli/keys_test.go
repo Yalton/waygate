@@ -46,3 +46,17 @@ func TestNamespaceArgsSplitsCommas(t *testing.T) {
 		t.Fatalf("blank arguments should give no namespaces")
 	}
 }
+
+func TestToolArgFlagArrayForm(t *testing.T) {
+	var f toolArgFlag
+	if err := f.Set("vapula__create_bead.labels[]=order:*,needs:owner"); err != nil {
+		t.Fatal(err)
+	}
+	got := f.limits["vapula__create_bead"]["labels[]"]
+	if len(got) != 2 || got[0] != "order:*" || got[1] != "needs:owner" {
+		t.Fatalf("limits = %v", f.limits)
+	}
+	if err := f.limits.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}

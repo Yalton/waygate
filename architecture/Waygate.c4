@@ -48,7 +48,7 @@ model {
     description 'imports (2)'
   }
   Waygate.mcp -[uses]-> Waygate.config {
-    description 'imports (5)'
+    description 'imports (6)'
   }
   Waygate.router -[uses]-> Waygate.config {
     description 'imports (1)'

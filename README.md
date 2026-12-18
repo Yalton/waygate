@@ -71,6 +71,14 @@ waygate key set supervisor --tool-arg none   # clear the limits
 
 In `waygate.yaml` the same limit is `allowed_tool_args: {vapula__add_label: {label: [agent:hands-on]}}`. Each listed argument must be present as one of its allowed strings; any other call is refused (JSON-RPC -32003) before it reaches the upstream. `tools/list` shows the allowed values as an `enum`. The limit names one tool exactly, with no `*`; the tool must still be allowed by `allowed_tools`.
 
+A value ending in `*` allows every string starting with the text before it. An argument name ending in `[]` limits an array argument: the argument may be left out or empty, but every element must match an allowed value. Here `create_bead` may set only `order:` labels and `needs:owner`, so the key cannot add `fleet` or `agent:<id>`:
+
+```bash
+waygate key set supervisor --tool-arg 'vapula__create_bead.labels[]=order:*,needs:owner'
+```
+
+`tools/list` then narrows the argument's `items` (an `enum`, or `anyOf` with a `^prefix` pattern for prefix values) and leaves it optional.
+
 Add `--json` for machine-readable output. Errors exit 1.
 
 ### Create a key
