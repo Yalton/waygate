@@ -27,7 +27,7 @@ func TestStoreSeedOverlayPersistenceAndSecretPreservation(t *testing.T) {
 	}
 	seed.ApplyDefaults()
 
-	st, err := NewStore(seed, stateFile)
+	st, err := NewStoreWithKey(seed, stateFile, testStateKey)
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
@@ -89,7 +89,7 @@ func TestStoreSeedOverlayPersistenceAndSecretPreservation(t *testing.T) {
 	}
 
 	// Reload from disk with a fresh Store instance (simulating container restart).
-	reloaded, err := NewStore(seed, stateFile)
+	reloaded, err := NewStoreWithKey(seed, stateFile, testStateKey)
 	if err != nil {
 		t.Fatalf("reload NewStore: %v", err)
 	}

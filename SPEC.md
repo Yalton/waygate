@@ -68,7 +68,7 @@ On shutdown (SIGTERM) Waygate gives in-flight calls 10 s, then cancels them and 
 
 ### Admin API
 
-`PUT` creates or replaces, applies at once without a restart, and persists to the state file. Responses redact secrets as `••••••••`; sending that placeholder back on `PUT` or `test` keeps the saved value.
+`PUT` creates or replaces, applies at once without a restart, and persists to the state file. Responses redact secrets as `••••••••`; sending that placeholder back on `PUT` or `test` keeps the saved value. A secret value in a `PUT` is written to the state file encrypted with `WAYGATE_STATE_KEY`, or kept as written when it is a `${VAR}` reference; without the key a plain secret gets 400 `validation_error`.
 
 | Route | Purpose |
 | --- | --- |

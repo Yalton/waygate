@@ -113,6 +113,7 @@ cp waygate.example.yaml waygate.yaml   # edit providers, roles and MCP servers
 export WAYGATE_ADMIN_TOKEN=change-me          # unlocks /ui and /api/v1/admin/*
 export WAYGATE_CLIENT_KEY=wg-your-client-key  # virtual key that clients send
 export WAYGATE_STATE_FILE=./waygate-state.json # keeps runtime edits across restarts
+export WAYGATE_STATE_KEY="$(openssl rand -base64 32)" # encrypts secrets added at runtime
 
 ./waygate serve --config waygate.yaml
 ```
@@ -120,6 +121,8 @@ export WAYGATE_STATE_FILE=./waygate-state.json # keeps runtime edits across rest
 Open <http://127.0.0.1:8900/ui> and sign in with the admin token; signed out, the page shows nothing about roles, providers, MCP servers or health. `GET /healthz` and `GET /readyz` report liveness and readiness.
 
 Values in the YAML file may use `${ENV_VAR}` and `${ENV_VAR:-default}`, so no hosts or secrets need to be written into it.
+
+Secrets added at runtime (an MCP server's `Authorization` or other secret-named header or env var, a provider's API key, priority keys or secret-named headers) never reach the state file in plain text. Either send a `${VAR}` reference to a variable in Waygate's environment, which is stored as written, or set `WAYGATE_STATE_KEY` and send the value: Waygate encrypts it (AES-256-GCM) before writing. Without the key, a plain value is refused. With the key, plain-text secrets left in an older state file are encrypted at the next start; without it, `serve` names those fields in a warning. Keep the key apart from backups of the state file, and keep it stable: if it changes or goes missing, encrypted fields load empty (logged at start) and must be saved again.
 
 ### Docker Compose
 

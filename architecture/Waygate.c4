@@ -33,7 +33,7 @@ model {
     }
     state = component 'State' {
       summary 'Persistent JSON overlay of runtime edits (MCP servers, roles, providers, virtual-key namespace and tool scopes) on top of the YAML seed config.'
-      description 'Persistent JSON overlay of runtime edits (MCP servers, roles, providers, virtual-key namespace and tool scopes) on top of the YAML seed config. Validates each change, writes the file atomically, and returns the new effective config. Also exports seed plus overlay as a secret-free YAML and reports drift between them.'
+      description 'Persistent JSON overlay of runtime edits (MCP servers, roles, providers, virtual-key namespace and tool scopes) on top of the YAML seed config. Validates each change, writes the file atomically, and returns the new effective config. Secrets added at runtime are stored encrypted (WAYGATE_STATE_KEY) or as ${VAR} references, never in plain text. Also exports seed plus overlay as a secret-free YAML and reports drift between them.'
     }
     ui = component 'Ui' {
       summary 'Server-rendered control panel at /ui (one embedded HTML template with inline JS) showing roles, providers, MCP namespaces and health, with admin forms that call the admin API.'
@@ -72,7 +72,7 @@ model {
     description 'imports (1)'
   }
   Waygate.state -[uses]-> Waygate.config {
-    description 'imports (4)'
+    description 'imports (5)'
   }
   Waygate.ui -[uses]-> Waygate.config {
     description 'imports (1)'
