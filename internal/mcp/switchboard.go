@@ -88,8 +88,13 @@ type Switchboard struct {
 	order    []string
 	observer func(namespace string, err error)
 
-	cacheMu sync.RWMutex
-	cache   map[string]cachedTools
+	cacheMu  sync.RWMutex
+	cache    map[string]cachedTools
+	cacheGen map[string]uint64
+}
+
+type toolsChangedNotifier interface {
+	setToolsChangedHandler(fn func())
 }
 
 func newUpstream(ns string, srvCfg config.MCPServerConfig) Upstream {
@@ -99,28 +104,38 @@ func newUpstream(ns string, srvCfg config.MCPServerConfig) Upstream {
 	return NewHTTPUpstream(ns, srvCfg)
 }
 
+func (s *Switchboard) makeUpstream(ns string, srvCfg config.MCPServerConfig) Upstream {
+	up := newUpstream(ns, srvCfg)
+	if n, ok := up.(toolsChangedNotifier); ok {
+		n.setToolsChangedHandler(func() {
+			s.invalidateNamespace(ns)
+		})
+	}
+	return up
+}
+
 // NewSwitchboard constructs a Switchboard from cfg.
 func NewSwitchboard(cfg config.MCPConfig) *Switchboard {
 	ttl := cfg.ToolCacheTTL
 	if ttl <= 0 {
 		ttl = 60 * time.Second
 	}
-	entries := make(map[string]upstreamEntry, len(cfg.Servers))
-	order := make([]string, 0, len(cfg.Servers))
+	s := &Switchboard{
+		ttl:      ttl,
+		entries:  make(map[string]upstreamEntry, len(cfg.Servers)),
+		order:    make([]string, 0, len(cfg.Servers)),
+		cache:    make(map[string]cachedTools, len(cfg.Servers)),
+		cacheGen: make(map[string]uint64, len(cfg.Servers)),
+	}
 	for ns, srvCfg := range cfg.Servers {
 		if !srvCfg.IsEnabled() {
 			continue
 		}
-		entries[ns] = upstreamEntry{cfg: srvCfg, upstream: newUpstream(ns, srvCfg)}
-		order = append(order, ns)
+		s.entries[ns] = upstreamEntry{cfg: srvCfg, upstream: s.makeUpstream(ns, srvCfg)}
+		s.order = append(s.order, ns)
 	}
-	sort.Strings(order)
-	return &Switchboard{
-		ttl:     ttl,
-		entries: entries,
-		order:   order,
-		cache:   make(map[string]cachedTools, len(entries)),
-	}
+	sort.Strings(s.order)
+	return s
 }
 
 // SetObserver registers an optional callback notified on every upstream call
@@ -138,7 +153,7 @@ func (s *Switchboard) UpsertServer(ctx context.Context, ns string, srvCfg config
 		s.RemoveServer(ns)
 		return nil
 	}
-	up := newUpstream(ns, srvCfg)
+	up := s.makeUpstream(ns, srvCfg)
 
 	s.mu.Lock()
 	var old Upstream
@@ -155,9 +170,7 @@ func (s *Switchboard) UpsertServer(ctx context.Context, ns string, srvCfg config
 		_ = old.Close()
 	}
 
-	s.cacheMu.Lock()
-	delete(s.cache, ns)
-	s.cacheMu.Unlock()
+	s.invalidateNamespace(ns)
 
 	_, err := s.fetchToolsForNamespace(ctx, ns, true)
 	return err
@@ -183,9 +196,7 @@ func (s *Switchboard) RemoveServer(ns string) {
 		_ = prev.upstream.Close()
 	}
 
-	s.cacheMu.Lock()
-	delete(s.cache, ns)
-	s.cacheMu.Unlock()
+	s.invalidateNamespace(ns)
 }
 
 // TestServer runs a live tools/list connectivity check against srvCfg using an
@@ -271,6 +282,9 @@ func (s *Switchboard) Refresh(ctx context.Context) map[string]error {
 	namespaces := s.Namespaces()
 	s.cacheMu.Lock()
 	s.cache = make(map[string]cachedTools, len(namespaces))
+	for _, ns := range namespaces {
+		s.cacheGen[ns]++
+	}
 	s.cacheMu.Unlock()
 
 	errs := make(map[string]error)
@@ -283,22 +297,23 @@ func (s *Switchboard) Refresh(ctx context.Context) map[string]error {
 }
 
 func (s *Switchboard) fetchToolsForNamespace(ctx context.Context, ns string, force bool) ([]Tool, error) {
-	if !force {
-		s.cacheMu.RLock()
-		c, ok := s.cache[ns]
-		s.cacheMu.RUnlock()
-		if ok && time.Since(c.fetchedAt) < s.ttl && c.lastErr == "" {
-			return c.tools, nil
-		}
+	s.cacheMu.RLock()
+	c, ok := s.cache[ns]
+	gen := s.cacheGen[ns]
+	s.cacheMu.RUnlock()
+	if !force && ok && time.Since(c.fetchedAt) < s.ttl && c.lastErr == "" {
+		return c.tools, nil
 	}
 
 	raw, err := s.callUpstream(ctx, ns, "tools/list", json.RawMessage(`{}`))
 	if err != nil {
 		s.cacheMu.Lock()
-		prev := s.cache[ns]
-		prev.lastErr = err.Error()
-		prev.fetchedAt = time.Now()
-		s.cache[ns] = prev
+		if s.cacheGen[ns] == gen {
+			prev := s.cache[ns]
+			prev.lastErr = err.Error()
+			prev.fetchedAt = time.Now()
+			s.cache[ns] = prev
+		}
 		s.cacheMu.Unlock()
 		return nil, err
 	}
@@ -311,9 +326,11 @@ func (s *Switchboard) fetchToolsForNamespace(ctx context.Context, ns string, for
 	}
 
 	s.cacheMu.Lock()
-	s.cache[ns] = cachedTools{
-		tools:     listResp.Tools,
-		fetchedAt: time.Now(),
+	if s.cacheGen[ns] == gen {
+		s.cache[ns] = cachedTools{
+			tools:     listResp.Tools,
+			fetchedAt: time.Now(),
+		}
 	}
 	s.cacheMu.Unlock()
 	return listResp.Tools, nil
@@ -351,8 +368,42 @@ var rpcMethods = map[string]func(*Switchboard, context.Context, JSONRPCRequest, 
 	"prompts/get":    (*Switchboard).rpcPromptsGet,
 }
 
-// rpcInitialize handles the MCP initialize method.
+// invalidateNamespace drops one namespace's cached tools/list entry and bumps
+// its generation so any in-flight fetch started earlier cannot write stale
+// schemas back into the cache.
+func (s *Switchboard) invalidateNamespace(ns string) {
+	s.cacheMu.Lock()
+	delete(s.cache, ns)
+	s.cacheGen[ns]++
+	s.cacheMu.Unlock()
+}
+
+// invalidateToolCacheFor drops cached tools/list results for every namespace
+// that vk is permitted to access, without disturbing namespaces outside vk's
+// scope (waygate-9rq).
+func (s *Switchboard) invalidateToolCacheFor(vk *config.VirtualKey) {
+	namespaces := s.Namespaces()
+	s.cacheMu.Lock()
+	for _, ns := range namespaces {
+		if NamespaceAllowed(vk, ns) {
+			delete(s.cache, ns)
+			s.cacheGen[ns]++
+		}
+	}
+	s.cacheMu.Unlock()
+}
+
+// rpcInitialize handles the MCP initialize method. A client initializing on /mcp
+// is starting a new session, so cached tool lists for namespaces this key may
+// access are dropped first: without this, a session that starts while the cache
+// is warm would be served another session's cached tools/list and could
+// advertise an upstream schema that changed since it was fetched (up to
+// tool_cache_ttl stale). Waygate does not push listChanged notifications to
+// clients (no server-to-client stream on /mcp), so invalidating on initialize,
+// upstream list_changed/session-reset signals, and TTL expiry keeps schemas
+// fresh across sessions and restarts.
 func (s *Switchboard) rpcInitialize(ctx context.Context, req JSONRPCRequest, vk *config.VirtualKey) []byte {
+	s.invalidateToolCacheFor(vk)
 	return marshalRPCResult(req.ID, map[string]any{
 		"protocolVersion": mcpProtocolVersion,
 		"capabilities": map[string]any{

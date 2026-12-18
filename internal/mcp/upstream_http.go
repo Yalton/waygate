@@ -30,9 +30,10 @@ type HTTPUpstream struct {
 
 	nextID atomic.Int64
 
-	mu        sync.Mutex
-	sessionID string
-	inited    bool
+	mu             sync.Mutex
+	sessionID      string
+	inited         bool
+	onToolsChanged func()
 }
 
 // NewHTTPUpstream constructs a pooled Streamable HTTP MCP upstream client.
@@ -73,6 +74,26 @@ func (u *HTTPUpstream) Close() error {
 	return nil
 }
 
+func (u *HTTPUpstream) setToolsChangedHandler(fn func()) {
+	u.mu.Lock()
+	u.onToolsChanged = fn
+	u.mu.Unlock()
+}
+
+func (u *HTTPUpstream) notifyToolsChanged(holdsLock bool) {
+	var fn func()
+	if holdsLock {
+		fn = u.onToolsChanged
+	} else {
+		u.mu.Lock()
+		fn = u.onToolsChanged
+		u.mu.Unlock()
+	}
+	if fn != nil {
+		fn()
+	}
+}
+
 // Call executes a JSON-RPC method against the upstream Streamable HTTP server,
 // performing lazy MCP session initialization on first use.
 func (u *HTTPUpstream) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
@@ -82,8 +103,12 @@ func (u *HTTPUpstream) Call(ctx context.Context, method string, params json.RawM
 
 	res, status, err := u.sendRPC(ctx, method, params, true)
 	if err != nil && status == http.StatusNotFound {
-		// Upstream session expired; reset and re-initialize once.
+		// Upstream session expired (e.g., upstream server restarted); reset,
+		// drop any cached tool list, and re-initialize once.
 		u.resetSession()
+		if method != "tools/list" {
+			u.notifyToolsChanged(false)
+		}
 		if initErr := u.ensureInitialized(ctx); initErr != nil {
 			return nil, initErr
 		}
@@ -207,7 +232,15 @@ func (u *HTTPUpstream) doHTTP(ctx context.Context, sid, method string, params js
 	ct := strings.ToLower(resp.Header.Get("Content-Type"))
 	var rpcResp JSONRPCResponse
 	if strings.Contains(ct, "text/event-stream") {
-		parsed, err := readSSEResponse(resp.Body, idVal)
+		var toolsChanged bool
+		parsed, err := readSSEResponseWithNotify(resp.Body, idVal, func(m string) {
+			if m == "notifications/tools/list_changed" {
+				toolsChanged = true
+			}
+		})
+		if toolsChanged {
+			u.notifyToolsChanged(holdsLock)
+		}
 		if err != nil {
 			return nil, resp.StatusCode, fmt.Errorf("mcp upstream %q sse parse: %w", u.namespace, err)
 		}
@@ -230,6 +263,10 @@ func (u *HTTPUpstream) doHTTP(ctx context.Context, sid, method string, params js
 const maxUpstreamMessageBytes = 64 << 20
 
 func readSSEResponse(r io.Reader, wantID int64) (*JSONRPCResponse, error) {
+	return readSSEResponseWithNotify(r, wantID, nil)
+}
+
+func readSSEResponseWithNotify(r io.Reader, wantID int64, onNotify func(method string)) (*JSONRPCResponse, error) {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 0, 64*1024), maxUpstreamMessageBytes)
 	var last *JSONRPCResponse
@@ -242,17 +279,33 @@ func readSSEResponse(r io.Reader, wantID int64) (*JSONRPCResponse, error) {
 		if data == "" || data == "[DONE]" {
 			continue
 		}
-		var msg JSONRPCResponse
+		var msg struct {
+			JSONRPC string          `json:"jsonrpc"`
+			ID      json.RawMessage `json:"id,omitempty"`
+			Method  string          `json:"method,omitempty"`
+			Result  json.RawMessage `json:"result,omitempty"`
+			Error   *JSONRPCError   `json:"error,omitempty"`
+		}
 		if err := json.Unmarshal([]byte(data), &msg); err != nil {
 			continue
 		}
-		if len(msg.ID) > 0 {
-			var gotID int64
-			if err := json.Unmarshal(msg.ID, &gotID); err == nil && gotID == wantID {
-				return &msg, nil
+		if len(msg.ID) == 0 || string(msg.ID) == "null" {
+			if msg.Method != "" && onNotify != nil {
+				onNotify(msg.Method)
 			}
-			last = &msg
+			continue
 		}
+		rpcMsg := JSONRPCResponse{
+			JSONRPC: msg.JSONRPC,
+			ID:      msg.ID,
+			Result:  msg.Result,
+			Error:   msg.Error,
+		}
+		var gotID int64
+		if err := json.Unmarshal(msg.ID, &gotID); err == nil && gotID == wantID {
+			return &rpcMsg, nil
+		}
+		last = &rpcMsg
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, err
