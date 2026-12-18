@@ -17,8 +17,10 @@ import (
 // A plain argument name ("label") limits a string argument: the call must
 // carry it as one of the allowed values. A name ending in "[]" ("labels[]")
 // limits an array argument: the argument may be left out, null or empty, but
-// every element must be a string matching an allowed value. Anything else is
-// refused before it reaches the upstream. Tools not listed are not limited
+// every element must be a string matching an allowed value. A name ending in
+// "!" ("parent!") with no values forbids the argument: a call may not carry
+// it (null counts as absent). Anything else is refused before it reaches the
+// upstream. Tools not listed are not limited
 // beyond allowed_namespaces and allowed_tools.
 type ToolArgLimits map[string]map[string][]string
 
@@ -33,6 +35,28 @@ func ArrayArg(name string) (string, bool) {
 		return base, true
 	}
 	return name, false
+}
+
+// ForbiddenArgSuffix marks an argument name in ToolArgLimits as one the key
+// may not pass at all; its value list is empty.
+const ForbiddenArgSuffix = "!"
+
+// ForbiddenArg splits a limited argument name into the argument's name and
+// whether it is the forbidden form.
+func ForbiddenArg(name string) (string, bool) {
+	if base, ok := strings.CutSuffix(name, ForbiddenArgSuffix); ok {
+		return base, true
+	}
+	return name, false
+}
+
+// argBase returns the argument a limited name refers to.
+func argBase(name string) string {
+	if base, ok := ForbiddenArg(name); ok {
+		return base
+	}
+	base, _ := ArrayArg(name)
+	return base
 }
 
 // PrefixValue splits an allowed value into its text and whether it is a
@@ -71,15 +95,23 @@ func (l ToolArgLimits) Validate() error {
 		if len(args) == 0 {
 			errs = append(errs, fmt.Errorf("allowed_tool_args: %q limits no argument", tool))
 		}
+		forms := map[string]int{}
+		for name := range args {
+			forms[argBase(name)]++
+		}
 		for name, vals := range args {
-			base, isArray := ArrayArg(name)
+			base := argBase(name)
+			_, forbidden := ForbiddenArg(name)
 			if strings.TrimSpace(base) == "" {
 				errs = append(errs, fmt.Errorf("allowed_tool_args: %q has a blank argument name", tool))
 			}
-			if _, both := args[base]; isArray && both {
-				errs = append(errs, fmt.Errorf("allowed_tool_args: %s limits %q both as a string and as an array", tool, base))
+			if forms[base] > 1 && name == base {
+				errs = append(errs, fmt.Errorf("allowed_tool_args: %s limits %q in more than one form", tool, base))
 			}
-			if len(vals) == 0 {
+			if forbidden && len(vals) > 0 {
+				errs = append(errs, fmt.Errorf("allowed_tool_args: %s.%s forbids the argument and takes no values", tool, name))
+			}
+			if !forbidden && len(vals) == 0 {
 				errs = append(errs, fmt.Errorf("allowed_tool_args: %s.%s allows no value", tool, name))
 			}
 			for _, v := range vals {
@@ -131,6 +163,12 @@ func (k VirtualKey) CheckToolArgs(namespace, localName string, arguments json.Ra
 	sort.Strings(names)
 	for _, name := range names {
 		allowed := limits[name]
+		if base, forbidden := ForbiddenArg(name); forbidden {
+			if raw, ok := args[base]; ok && strings.TrimSpace(string(raw)) != "null" {
+				return fmt.Errorf("argument %q is not allowed for this virtual key", base)
+			}
+			continue
+		}
 		base, isArray := ArrayArg(name)
 		raw, ok := args[base]
 		if isArray {

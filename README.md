@@ -79,6 +79,14 @@ waygate key set supervisor --tool-arg 'vapula__create_bead.labels[]=order:*,need
 
 `tools/list` then narrows the argument's `items` (an `enum`, or `anyOf` with a `^prefix` pattern for prefix values) and leaves it optional.
 
+An argument name ending in `!` with no values forbids the argument: a call that passes it (other than `null`) is refused, and `tools/list` drops it from the schema. Vapula's `create_bead` copies a parent bead's labels to the child, so a label limit also needs `parent` forbidden:
+
+```bash
+waygate key set supervisor --tool-arg 'vapula__create_bead.labels[]=order:*,needs:owner' --tool-arg 'vapula__create_bead.parent!='
+```
+
+In `waygate.yaml` that is `allowed_tool_args: {vapula__create_bead: {"labels[]": ["order:*", needs:owner], "parent!": []}}`.
+
 Add `--json` for machine-readable output. Errors exit 1.
 
 ### Create a key

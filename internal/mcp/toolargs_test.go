@@ -103,6 +103,16 @@ func TestToolArgLimitOnAddLabel(t *testing.T) {
 	}
 }
 
+// waygate-cey: a forbidden argument disappears from the schema and from
+// required.
+func TestLimitToolSchemaForbidden(t *testing.T) {
+	in := json.RawMessage(`{"type":"object","properties":{"repo":{"type":"string"},"parent":{"type":"string"}},"required":["repo","parent"]}`)
+	got := string(limitToolSchema(in, map[string][]string{"parent!": nil}))
+	if got != `{"properties":{"repo":{"type":"string"}},"required":["repo"],"type":"object"}` {
+		t.Fatalf("schema = %s", got)
+	}
+}
+
 func TestLimitToolSchemaWithoutSchema(t *testing.T) {
 	got := string(limitToolSchema(nil, map[string][]string{"label": {"a", "b"}}))
 	if got != `{"properties":{"label":{"enum":["a","b"],"type":"string"}},"required":["label"],"type":"object"}` {
