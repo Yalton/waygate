@@ -434,13 +434,12 @@ func (s *Store) DeleteMCPServer(ns string) (*config.Config, error) {
 	return s.commitLocked(next)
 }
 
-// previousSecretLocked returns the value the secret field path holds now, in
-// the overlay or else in the seed config.
+// previousSecretLocked returns the value the secret field path holds now in
+// the state file. The seed config is left out on purpose: its secrets are
+// env-expanded, so a value carried over from waygate.yaml is new to the state
+// file and must be encrypted or refused, never kept as plain text.
 func (s *Store) previousSecretLocked(path string) (string, bool) {
-	if v, ok := secretAt(s.overlay, path); ok {
-		return v, true
-	}
-	return secretAt(Overlay{Providers: s.seed.Providers, MCPServers: s.seed.MCP.Servers}, path)
+	return secretAt(s.overlay, path)
 }
 
 func (s *Store) commitLocked(next Overlay) (*config.Config, error) {

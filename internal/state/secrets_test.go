@@ -240,3 +240,41 @@ func TestExportOfEncryptedState(t *testing.T) {
 		t.Fatalf("export lacks the new reference:\n%s", exp.YAML)
 	}
 }
+
+// waygate-7gq: without a key, re-saving a waygate.yaml server with the
+// redaction placeholder must not copy its (env-expanded) secret into the
+// state file in plain text.
+func TestKeylessSeedSecretNotCopiedToStateFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	seed := secretsSeed()
+	seed.MCP.Servers = map[string]config.MCPServerConfig{"docs": bearerServer("seed-tok-789")}
+	st, err := NewStoreWithKey(seed, path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	masked := bearerServer("")
+	masked.Headers["Authorization"] = config.RedactedSecret
+	masked.TimeoutSeconds = 99
+	if _, err := st.PutMCPServer("docs", masked); !errors.Is(err, ErrPlainSecret) {
+		t.Fatalf("keyless placeholder re-save of a seed server: err = %v, want ErrPlainSecret", err)
+	}
+	if raw, _ := os.ReadFile(path); bytes.Contains(raw, []byte("seed-tok-789")) {
+		t.Fatal("seed secret reached the state file in plain text")
+	}
+
+	// With a key the same save works and is encrypted.
+	keyed, err := NewStoreWithKey(seed, path, testStateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eff, err := keyed.PutMCPServer("docs", masked)
+	if err != nil {
+		t.Fatalf("keyed re-save: %v", err)
+	}
+	if got := eff.MCP.Servers["docs"].Headers["Authorization"]; got != "Bearer seed-tok-789" {
+		t.Fatalf("header = %q", got)
+	}
+	if bytes.Contains(readState(t, path), []byte("seed-tok-789")) {
+		t.Fatal("seed secret in plain text with a key")
+	}
+}
