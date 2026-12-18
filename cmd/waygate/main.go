@@ -166,6 +166,13 @@ func runServe(args []string) error {
 	if err != nil {
 		return err
 	}
+	if fields := st.PlainSecretFields(); len(fields) > 0 {
+		log.Printf("warning: state file holds plain-text secrets in %s; set %s to encrypt them at the next start, or replace them with ${VAR} references",
+			strings.Join(fields, ", "), state.StateKeyEnv)
+	}
+	for _, msg := range st.UnreadableSecretFields() {
+		log.Printf("error: state file secret not loaded, the field is empty: %s", msg)
+	}
 	cfg := st.EffectiveConfig()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

@@ -169,10 +169,13 @@ concepts:
       Persistent JSON overlay of runtime edits (MCP servers, roles, providers,
       virtual-key namespace and tool scopes) on top of the YAML seed config.
       Validates each change, writes the file atomically, and returns the new
-      effective config. Also exports seed plus overlay as a secret-free YAML
-      and reports drift between them.
+      effective config. Secrets added at runtime are stored encrypted
+      (WAYGATE_STATE_KEY) or as ${VAR} references, never in plain text. Also
+      exports seed plus overlay as a secret-free YAML and reports drift
+      between them.
     reason: "Runtime edits must persist and validate apart from the read-only YAML seed config."
     paths: ["internal/state/**"]
+    env: [WAYGATE_STATE_KEY]
   - id: "ui"
     name: "Ui"
     summary: |

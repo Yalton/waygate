@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -40,6 +41,12 @@ func TestAdminAuthSplitLiveCRUDAndHotReload(t *testing.T) {
 
 	// Mock MCP upstream
 	mcpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The upstream insists on the token the admin saved, so a call that
+		// succeeds proves Waygate decrypted it from the state file.
+		if r.Header.Get("Authorization") != "Bearer mcp-secret" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
 		var req mcp.JSONRPCRequest
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		if len(req.ID) == 0 {
@@ -78,7 +85,7 @@ func TestAdminAuthSplitLiveCRUDAndHotReload(t *testing.T) {
 	seed.ApplyDefaults()
 
 	statePath := filepath.Join(t.TempDir(), "state.json")
-	st, err := state.NewStore(seed, statePath)
+	st, err := state.NewStoreWithKey(seed, statePath, "test-state-key")
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
@@ -178,6 +185,9 @@ func TestAdminAuthSplitLiveCRUDAndHotReload(t *testing.T) {
 	resp, body = doReq(http.MethodPut, "/api/v1/admin/mcp/live", "super-admin-secret", draftMCP, nil)
 	if resp.StatusCode != http.StatusOK || strings.Contains(body, "mcp-secret") {
 		t.Fatalf("unexpected PUT MCP response: status=%d body=%s", resp.StatusCode, body)
+	}
+	if raw, err := os.ReadFile(statePath); err != nil || bytes.Contains(raw, []byte("mcp-secret")) {
+		t.Fatalf("state file must not hold the MCP bearer token in plain text (read err %v)", err)
 	}
 	resp, body = doReq(http.MethodPost, "/mcp", "wg-client-only", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"live.hello"}}`, nil)
 	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "mcp-live-ok") {

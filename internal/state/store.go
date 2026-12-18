@@ -101,19 +101,40 @@ type Store struct {
 	statePath string
 	lookupEnv func(string) (string, bool)
 	overlay   Overlay
+	// sealer encrypts runtime-added secrets in the state file; nil when
+	// WAYGATE_STATE_KEY is not set.
+	sealer *sealer
+	// unreadable lists encrypted fields that could not be decrypted at load.
+	unreadable []string
 }
 
 // NewStore creates a Store backed by seed and an optional statePath. If
 // statePath exists on disk, its overlay is loaded and validated against seed.
+// Secrets added at runtime are encrypted with the key in WAYGATE_STATE_KEY;
+// see NewStoreWithKey.
 func NewStore(seed *config.Config, statePath string) (*Store, error) {
+	return NewStoreWithKey(seed, statePath, os.Getenv(StateKeyEnv))
+}
+
+// NewStoreWithKey is NewStore with the state key given directly. With a key,
+// secret values (MCP server headers and env, provider API keys and headers)
+// are written to the state file encrypted, and plain-text secrets already in
+// the file are encrypted at load. Without one, a change that would write a
+// new plain-text secret is refused; ${VAR} references always work.
+func NewStoreWithKey(seed *config.Config, statePath, stateKey string) (*Store, error) {
 	if seed == nil {
 		return nil, errors.New("seed config is required")
+	}
+	sl, err := newSealer(stateKey)
+	if err != nil {
+		return nil, fmt.Errorf("state key: %w", err)
 	}
 	s := &Store{
 		seed:      seed.Clone(),
 		statePath: strings.TrimSpace(statePath),
 		// nil makes the config.Expand* helpers fall back to the process environment.
 		lookupEnv: nil,
+		sealer:    sl,
 	}
 	s.overlay.initMaps()
 
@@ -131,11 +152,37 @@ func NewStore(seed *config.Config, statePath string) (*Store, error) {
 		}
 	}
 
+	_, s.unreadable = openOverlay(s.overlay, s.sealer)
 	eff := s.buildEffectiveLocked(s.overlay)
 	if err := eff.Validate(); err != nil {
 		return nil, fmt.Errorf("effective config invalid: %w", err)
 	}
+	// With a key, encrypt plain-text secrets a state file written before
+	// encryption existed still holds.
+	if s.sealer != nil && len(plainSecretPaths(s.overlay)) > 0 {
+		if _, err := s.commitLocked(s.overlay.clone()); err != nil {
+			return nil, fmt.Errorf("encrypt state file secrets: %w", err)
+		}
+	}
 	return s, nil
+}
+
+// PlainSecretFields lists the state-file fields that still hold a secret in
+// plain text (paths only, never values). Setting WAYGATE_STATE_KEY encrypts
+// them at the next start.
+func (s *Store) PlainSecretFields() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return plainSecretPaths(s.overlay)
+}
+
+// UnreadableSecretFields describes encrypted state-file fields that could not
+// be decrypted at load (missing or wrong WAYGATE_STATE_KEY). Those fields are
+// empty in the effective config. The descriptions hold no secret values.
+func (s *Store) UnreadableSecretFields() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return append([]string(nil), s.unreadable...)
 }
 
 // StatePath returns the configured state file path (may be empty in memory-only mode).
@@ -151,6 +198,7 @@ func (s *Store) EffectiveConfig() *config.Config {
 }
 
 func (s *Store) buildEffectiveLocked(ov Overlay) *config.Config {
+	ov, _ = openOverlay(ov, s.sealer)
 	eff := s.seed.Clone()
 	applyOverlay(eff, ov, func(p config.ProviderConfig) config.ProviderConfig {
 		return config.ExpandProviderEnv(p, s.lookupEnv)
@@ -386,7 +434,19 @@ func (s *Store) DeleteMCPServer(ns string) (*config.Config, error) {
 	return s.commitLocked(next)
 }
 
+// previousSecretLocked returns the value the secret field path holds now, in
+// the overlay or else in the seed config.
+func (s *Store) previousSecretLocked(path string) (string, bool) {
+	if v, ok := secretAt(s.overlay, path); ok {
+		return v, true
+	}
+	return secretAt(Overlay{Providers: s.seed.Providers, MCPServers: s.seed.MCP.Servers}, path)
+}
+
 func (s *Store) commitLocked(next Overlay) (*config.Config, error) {
+	if err := sealOverlay(&next, s.sealer, s.previousSecretLocked); err != nil {
+		return nil, err
+	}
 	eff := s.buildEffectiveLocked(next)
 	if err := eff.Validate(); err != nil {
 		return nil, err
