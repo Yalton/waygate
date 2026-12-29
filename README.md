@@ -173,13 +173,16 @@ For Claude Code this produces:
     "waygate": {
       "type": "http",
       "url": "http://waygate-host:8900/mcp",
-      "headers": { "Authorization": "Bearer ${WAYGATE_API_KEY}" }
+      "headers": { "Authorization": "Bearer ${WAYGATE_API_KEY}" },
+      "timeout": 330000
     }
   }
 }
 ```
 
-plus optional `ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN` exports to route model calls through Waygate.
+`timeout` is in milliseconds. Without it Claude Code gives an HTTP MCP server 60 s to answer each request, so a long tool call (an mlbox render, say) fails in the client with "The operation timed out." even though Waygate and the upstream finish it. Keep it above the longest `timeout_seconds` of your MCP servers. A running Claude Code session reads it only when it starts again.
+
+The snippet also includes optional `ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN` exports to route model calls through Waygate.
 
 ## HTTP surface
 

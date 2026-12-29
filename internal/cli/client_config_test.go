@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -41,5 +42,36 @@ func TestGenerateClientConfigUnsupported(t *testing.T) {
 	_, err := GenerateClientConfig(ClientConfigOptions{Client: "unknown"})
 	if err == nil {
 		t.Fatal("expected error for unsupported client")
+	}
+}
+
+// Claude Code gives an HTTP MCP server 60 s per request unless the entry sets
+// "timeout" (milliseconds). Waygate tools such as mlbox run for minutes, so
+// the generated entry must carry the longer limit.
+func TestClaudeSnippetSetsMCPTimeout(t *testing.T) {
+	out, err := GenerateClientConfig(ClientConfigOptions{Client: "claude", Token: "wg-test-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := strings.Index(out, "{")
+	end := strings.LastIndex(out, "}")
+	var doc struct {
+		MCPServers map[string]struct {
+			Type    string `json:"type"`
+			Timeout int    `json:"timeout"`
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal([]byte(out[start:end+1]), &doc); err != nil {
+		t.Fatalf("claude snippet JSON does not parse: %v\n%s", err, out)
+	}
+	wg, ok := doc.MCPServers["waygate"]
+	if !ok {
+		t.Fatalf("no waygate entry:\n%s", out)
+	}
+	if wg.Timeout != ClaudeMCPTimeoutMS {
+		t.Fatalf("waygate timeout = %d, want %d", wg.Timeout, ClaudeMCPTimeoutMS)
+	}
+	if ClaudeMCPTimeoutMS <= 300_000 {
+		t.Fatalf("ClaudeMCPTimeoutMS = %d must exceed the longest upstream timeout (mlbox 300 s)", ClaudeMCPTimeoutMS)
 	}
 }
