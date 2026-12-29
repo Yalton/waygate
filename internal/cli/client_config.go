@@ -14,6 +14,13 @@ type ClientConfigOptions struct {
 	SmallModel string
 }
 
+// ClaudeMCPTimeoutMS is the per-server "timeout" (milliseconds) written into
+// the Claude Code MCP entry. Without it Claude Code gives an HTTP MCP server
+// 60 s to answer each request, which cuts long Waygate tools (mlbox runs for
+// minutes and has a 300 s upstream timeout). It stays above the longest
+// upstream timeout_seconds so Waygate, not the client, reports a slow upstream.
+const ClaudeMCPTimeoutMS = 330000
+
 // SupportedClients lists all client targets accepted by GenerateClientConfig.
 var SupportedClients = []string{
 	"claude",
@@ -73,7 +80,8 @@ func GenerateClientConfig(opts ClientConfigOptions) (string, error) {
 // claudeSnippet renders the Claude Code .mcp.json entry plus optional Anthropic base URL exports.
 func claudeSnippet(v snippetVars) string {
 	return fmt.Sprintf(`# Claude Code — MCP (.mcp.json) + Anthropic-compatible base URL
-# Add to ~/.claude.json or project .mcp.json:
+# Add to ~/.claude.json or project .mcp.json. "timeout" (ms) raises Claude
+# Code's 60 s per-request limit for HTTP MCP servers so long tools can finish:
 {
   "mcpServers": {
     "waygate": {
@@ -81,7 +89,8 @@ func claudeSnippet(v snippetVars) string {
       "url": "%s/mcp",
       "headers": {
         "Authorization": "Bearer %s"
-      }
+      },
+      "timeout": %d
     }
   }
 }
@@ -89,7 +98,7 @@ func claudeSnippet(v snippetVars) string {
 # Optional: route Claude Code model calls through Waygate:
 export ANTHROPIC_BASE_URL="%s"
 export ANTHROPIC_AUTH_TOKEN="%s"
-`, v.baseURL, v.token, v.baseURL, v.token)
+`, v.baseURL, v.token, ClaudeMCPTimeoutMS, v.baseURL, v.token)
 }
 
 // codexSnippet renders the Codex CLI ~/.codex/config.toml provider and MCP entries.
