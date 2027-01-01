@@ -27,7 +27,7 @@
         </thead>
         <tbody>
           {{ range .Keys }}
-          <tr{{ if .ToolsAll }} data-all-tools="{{ range .Namespaces }}{{ . }} {{ else }}*{{ end }}"{{ end }}>
+          <tr {{ if .ToolsAll }}data-all-tools="{{ range .Namespaces }}{{ . }} {{ else }}*{{ end }}"{{ end }}>
             <td data-label="Key"><code>{{ .Name }}</code></td>
             <td data-label="Model roles" class="scope-list">{{ if .NoRoles }}<span class="scope-all">none</span>{{ else }}<div>{{ template "scope-list" .Roles }}</div>{{ end }}</td>
             <td data-label="Namespaces" class="scope-list"><div>{{ template "scope-list" .Namespaces }}</div></td>

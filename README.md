@@ -6,7 +6,7 @@
 
 Every AI coding harness and automation (Claude Code, Codex, Antigravity, OpenCode, Hermes, headless container fleets) gets **one URL for all MCP tools** and **one URL for role-based LLM calls**. You no longer need hardcoded IPs, ports, model strings, or a ten-server `.mcp.json` on each machine.
 
-![Waygate control panel: MCP switchboard, model roles, providers and upstream health](docs/images/dashboard.png)
+![Waygate control panel: what is failing now, MCP switchboard, searchable tools and virtual keys](docs/images/dashboard.png)
 
 ## What it does
 
