@@ -132,6 +132,26 @@ func runClientConfig(args []string) error {
 	return nil
 }
 
+// budgetLedgerStatusMessage describes the startup state of the durable budget
+// ledger. A first-run missing ledger with configured scopes is reported as a
+// warning because Open has just initialized an empty durable ledger and marker;
+// a missing ledger after initialization fails Open/startup closed, and a corrupt
+// ledger also fails Open rather than starting empty.
+func budgetLedgerStatusMessage(path string, scopes int, l *budget.Ledger) string {
+	if path == "" {
+		return ""
+	}
+	entries := len(l.Entries("", "", 0))
+	if !l.FileExisted() {
+		if scopes > 0 {
+			return fmt.Sprintf("warning: budget ledger %s not found (scopes=%d); initialized an empty ledger for first run — if this is not the first run, restore the ledger from backup before paid traffic",
+				path, scopes)
+		}
+		return fmt.Sprintf("budget ledger: %s (scopes=%d, empty ledger initialized)", path, scopes)
+	}
+	return fmt.Sprintf("budget ledger: %s (scopes=%d, entries=%d)", path, scopes, entries)
+}
+
 func runServe(args []string) error {
 	defaultConfig := os.Getenv("WAYGATE_CONFIG")
 	if defaultConfig == "" {
@@ -181,7 +201,7 @@ func runServe(args []string) error {
 		return err
 	}
 	if cfg.Budget.LedgerFile != "" {
-		log.Printf("budget ledger: %s (scopes=%d)", cfg.Budget.LedgerFile, len(cfg.Budget.Scopes))
+		log.Print(budgetLedgerStatusMessage(cfg.Budget.LedgerFile, len(cfg.Budget.Scopes), ledger))
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

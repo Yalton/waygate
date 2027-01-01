@@ -485,6 +485,22 @@ func (s *Store) commitLocked(next Overlay) (*config.Config, error) {
 	return eff, nil
 }
 
+// syncParentDir makes the rename of a temp state file durable. It is a
+// package variable so tests can observe calls and inject failures.
+var syncParentDir = syncDir
+
+func syncDir(dir string) error {
+	f, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
 func writeAtomicJSON(path string, v any) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -527,5 +543,8 @@ func writeAtomicJSON(path string, v any) error {
 		return fmt.Errorf("rename state file: %w", err)
 	}
 	cleanup = false
+	if err := syncParentDir(dir); err != nil {
+		return fmt.Errorf("sync state dir %q: %w", dir, err)
+	}
 	return nil
 }
