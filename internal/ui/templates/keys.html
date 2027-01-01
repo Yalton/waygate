@@ -3,12 +3,16 @@
 
 {{ define "keys-panel" }}
     {{ if .KeysEditable }}
-    <section>
+    <section id="keys-panel">
       <div class="section-head">
         <h2>Virtual Keys</h2>
-        <button onclick="openNewKeyModal()">+ New Key</button>
+        <div class="tool-search">
+          {{ if .Keys }}<input type="search" placeholder="Which keys list a tool?" aria-label="Search the keys' tools" oninput="filterTools('keys-panel', this.value)">{{ end }}
+          <button onclick="openNewKeyModal()">+ New Key</button>
+        </div>
       </div>
       {{ if .Keys }}
+      <p class="tool-status" role="status" data-all="" data-note="This counts keys marked all when one of their namespaces has such a tool."></p>
       <div class="table-wrap">
       <table class="keys-table">
         <thead>
@@ -23,11 +27,12 @@
         </thead>
         <tbody>
           {{ range .Keys }}
-          <tr>
+          <tr {{ if .ToolsAll }}data-all-tools="{{ range .Namespaces }}{{ . }} {{ else }}*{{ end }}"{{ end }}>
             <td data-label="Key"><code>{{ .Name }}</code></td>
             <td data-label="Model roles" class="scope-list">{{ if .NoRoles }}<span class="scope-all">none</span>{{ else }}<div>{{ template "scope-list" .Roles }}</div>{{ end }}</td>
             <td data-label="Namespaces" class="scope-list"><div>{{ template "scope-list" .Namespaces }}</div></td>
-            <td data-label="Tools" class="scope-list">{{ if .ToolEntries }}<div class="tool-chips">{{ if .ToolsAll }}<span class="scope-all">all</span> {{ end }}{{ range .ToolEntries }}{{ if .Limits }}<div class="limited-tool"><code>{{ .Name }}</code>{{ range .Limits }} <span class="limit-text">{{ if .Forbidden }}{{ .Arg }} not allowed{{ else }}{{ if .Each }}each {{ end }}{{ .Arg }} must be {{ range $i, $v := .Values }}{{ if $i }} or {{ end }}<code class="limit-value">{{ $v }}</code>{{ end }}{{ end }}</span>{{ end }}</div>{{ else }}<code>{{ .Name }}</code> {{ end }}{{ end }}</div>{{ else }}<div>{{ template "scope-list" .Tools }}</div>{{ end }}</td>
+            <td data-label="Tools" class="scope-list">{{ if .ToolsAll }}<span class="scope-all">all</span>{{ end }}{{ if gt (len .ToolGroups) 1 }}<span class="quiet">{{ .ToolTotal }} tools in {{ len .ToolGroups }} namespaces</span>{{ end }}
+              <div class="tool-groups">{{ range .ToolGroups }}<details class="tool-group"{{ if .Open }} open{{ end }}><summary><code>{{ .Namespace }}</code> <span class="tool-count">{{ len .Entries }}</span></summary><div class="tool-chips">{{ range .Entries }}{{ if .Limits }}<div class="tool-item limited-tool"><code>{{ .Name }}</code>{{ range .Limits }} <span class="limit-text">{{ if .Forbidden }}{{ .Arg }} not allowed{{ else }}{{ if .Each }}each {{ end }}{{ .Arg }} must be {{ range $i, $v := .Values }}{{ if $i }} or {{ end }}<code class="limit-value">{{ $v }}</code>{{ end }}{{ end }}</span>{{ end }}</div>{{ else }}<code class="tool-item">{{ .Name }}</code> {{ end }}{{ end }}</div></details>{{ end }}</div></td>
             <td data-label="Source">{{ if .Runtime }}<span class="badge badge-healthy">created here</span>{{ if .Overridden }} <span class="badge badge-degraded">scope changed</span>{{ end }}{{ else if .Overridden }}<span class="badge badge-degraded">changed at runtime</span>{{ else }}<span class="badge badge-unknown">waygate.yaml</span>{{ end }}</td>
             <td class="actions">
               <div class="actions-row">
@@ -65,9 +70,9 @@
         <div id="key-ns-grid" class="ns-grid"></div>
       </div>
       <div class="field">
-        <label>Tools</label>
-        <input id="key-tools" type="text" placeholder="blank = every tool in the allowed namespaces">
-        <div class="field-hint">Comma-separated <code>ns__tool</code>, <code>ns__*</code> or <code>*</code>. A key reaches a tool only when both its namespace and the tool are allowed. Leave blank for every tool in the chosen namespaces.</div>
+        <label for="key-tools">Tools</label>
+        <textarea id="key-tools" rows="10" spellcheck="false" placeholder="blank = every tool in the allowed namespaces"></textarea>
+        <div class="field-hint">One per line, or comma-separated: <code>ns__tool</code>, <code>ns__*</code> or <code>*</code>. A key reaches a tool only when both its namespace and the tool are allowed. Leave blank for every tool in the chosen namespaces.</div>
       </div>
       <div class="modal-footer">
         <button class="secondary" type="button" onclick="closeModal('key-modal')">Cancel</button>
@@ -195,7 +200,7 @@
       document.getElementById('key-ns-all').checked = isAll(current);
       syncKeyAll();
       const tools = key.allowed_tools || [];
-      document.getElementById('key-tools').value = isAll(tools) ? '' : tools.join(', ');
+      document.getElementById('key-tools').value = isAll(tools) ? '' : tools.join('\n');
       document.getElementById('key-modal').classList.add('open');
     }
 
@@ -207,7 +212,7 @@
         namespaces = [...document.querySelectorAll('#key-ns-grid input:checked')].map(b => b.value);
         if (namespaces.length === 0) return showToast('Pick at least one namespace, or All', true);
       }
-      const rawTools = document.getElementById('key-tools').value.split(',').map(t => t.trim()).filter(Boolean);
+      const rawTools = document.getElementById('key-tools').value.split(/[,\n]/).map(t => t.trim()).filter(Boolean);
       const tools = rawTools.length ? rawTools : ['*'];
       const payload = {};
       const nsChanged = isAll(namespaces) ? !isAll(key.allowed_namespaces) : !sameList(namespaces, key.allowed_namespaces);

@@ -90,9 +90,11 @@ func TestTrackerDeduplicatedFiringAndResolvedWebhooks(t *testing.T) {
 		t.Fatalf("expected RESOLVED on recovery, got %+v", ev)
 	}
 
-	// Subsequent success -> no duplicate RESOLVED.
-	if ev := tr.Record("mcp", "docs", nil); ev != nil {
-		t.Fatalf("expected nil on steady healthy call, got %+v", ev)
+	// Subsequent successes -> no duplicate RESOLVED.
+	for range 2 {
+		if ev := tr.Record("mcp", "docs", nil); ev != nil {
+			t.Fatalf("expected nil on steady healthy call, got %+v", ev)
+		}
 	}
 
 	mu.Lock()
@@ -108,7 +110,7 @@ func TestTrackerDeduplicatedFiringAndResolvedWebhooks(t *testing.T) {
 	}
 
 	snap := tr.Snapshot()
-	if len(snap) != 1 || snap[0].State != StateHealthy || snap[0].WindowTotal != 5 || snap[0].WindowFailures != 3 {
+	if len(snap) != 1 || snap[0].State != StateHealthy || snap[0].WindowTotal != 5 || snap[0].WindowFailures != 2 {
 		t.Fatalf("unexpected rolling window snapshot: %+v", snap)
 	}
 }

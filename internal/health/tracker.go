@@ -22,21 +22,43 @@ const (
 	StateFiring   State = "firing"
 )
 
+const (
+	// recentPeriod is how far back a call still says something about now.
+	recentPeriod = 15 * time.Minute
+	// An upstream whose last call worked is still degraded while at least
+	// flakyFailures calls, and one in flakyShare, failed in recentPeriod,
+	// until recoveredAfter calls in a row have worked.
+	flakyFailures  = 3
+	flakyShare     = 4
+	recoveredAfter = 3
+)
+
 // UpstreamStatus is a point-in-time health snapshot of one model provider or
 // MCP upstream.
 type UpstreamStatus struct {
-	Kind                string    `json:"kind"`
-	Name                string    `json:"name"`
-	State               State     `json:"state"`
-	ConsecutiveFailures int       `json:"consecutive_failures"`
-	WindowTotal         int       `json:"window_total"`
-	WindowFailures      int       `json:"window_failures"`
-	TotalCalls          int64     `json:"total_calls"`
-	TotalFailures       int64     `json:"total_failures"`
-	LastError           string    `json:"last_error,omitempty"`
-	LastSuccessAt       time.Time `json:"last_success_at,omitempty"`
-	LastFailureAt       time.Time `json:"last_failure_at,omitempty"`
-	UpdatedAt           time.Time `json:"updated_at,omitempty"`
+	Kind  string `json:"kind"`
+	Name  string `json:"name"`
+	State State  `json:"state"`
+	// Cause and LastError are set only while State is degraded or firing.
+	Cause               Cause `json:"cause,omitempty"`
+	ConsecutiveFailures int   `json:"consecutive_failures"`
+	WindowTotal         int   `json:"window_total"`
+	WindowFailures      int   `json:"window_failures"`
+	// RecentTotal and RecentFailures count the window's calls of the last
+	// 15 minutes; WindowTotal and WindowFailures may reach back much further.
+	RecentTotal    int       `json:"recent_total"`
+	RecentFailures int       `json:"recent_failures"`
+	TotalCalls     int64     `json:"total_calls"`
+	TotalFailures  int64     `json:"total_failures"`
+	LastError      string    `json:"last_error,omitempty"`
+	LastSuccessAt  time.Time `json:"last_success_at,omitempty"`
+	LastFailureAt  time.Time `json:"last_failure_at,omitempty"`
+	UpdatedAt      time.Time `json:"updated_at,omitempty"`
+}
+
+type callOutcome struct {
+	ok bool
+	at time.Time
 }
 
 type upstreamRecord struct {
@@ -46,12 +68,14 @@ type upstreamRecord struct {
 
 	state               State
 	consecutiveFailures int
-	window              []bool // true = success, false = failure
+	successesInARow     int
+	window              []callOutcome
 	windowPos           int
 	windowFilled        bool
 	totalCalls          int64
 	totalFailures       int64
-	lastError           string
+	lastError           string // of the last failure, kept after a success
+	lastCause           Cause
 	lastSuccessAt       time.Time
 	lastFailureAt       time.Time
 	updatedAt           time.Time
@@ -66,6 +90,7 @@ type Tracker struct {
 	probeTimeout     time.Duration
 	emitter          Emitter
 	probeClient      *http.Client
+	now              func() time.Time
 
 	mu      sync.Mutex
 	records map[string]*upstreamRecord
@@ -92,6 +117,7 @@ func NewTracker(cfg config.HealthConfig, emitter Emitter) *Tracker {
 		probeTimeout:     pt,
 		emitter:          emitter,
 		probeClient:      &http.Client{Timeout: pt},
+		now:              time.Now,
 		records:          make(map[string]*upstreamRecord),
 	}
 }
@@ -116,7 +142,7 @@ func (t *Tracker) Register(kind, name, healthURL string) {
 		name:      name,
 		healthURL: healthURL,
 		state:     StateUnknown,
-		window:    make([]bool, t.windowSize),
+		window:    make([]callOutcome, t.windowSize),
 	}
 }
 
@@ -132,7 +158,7 @@ func (t *Tracker) Unregister(kind, name string) {
 // Record records a single call or probe outcome for kind/name and emits a
 // deduplicated FIRING or RESOLVED event if the upstream crossed a threshold.
 func (t *Tracker) Record(kind, name string, err error) *Event {
-	now := time.Now()
+	now := t.now()
 	var emitted *Event
 
 	t.mu.Lock()
@@ -143,14 +169,14 @@ func (t *Tracker) Record(kind, name string, err error) *Event {
 			kind:   kind,
 			name:   name,
 			state:  StateUnknown,
-			window: make([]bool, t.windowSize),
+			window: make([]callOutcome, t.windowSize),
 		}
 		t.records[key] = rec
 	}
 
 	rec.totalCalls++
 	rec.updatedAt = now
-	rec.window[rec.windowPos] = (err == nil)
+	rec.window[rec.windowPos] = callOutcome{ok: err == nil, at: now}
 	rec.windowPos = (rec.windowPos + 1) % len(rec.window)
 	if rec.windowPos == 0 {
 		rec.windowFilled = true
@@ -159,8 +185,8 @@ func (t *Tracker) Record(kind, name string, err error) *Event {
 	if err == nil {
 		prevState := rec.state
 		rec.consecutiveFailures = 0
+		rec.successesInARow++
 		rec.lastSuccessAt = now
-		rec.lastError = ""
 		rec.state = StateHealthy
 		if prevState == StateFiring {
 			ev := Event{
@@ -177,8 +203,10 @@ func (t *Tracker) Record(kind, name string, err error) *Event {
 		prevState := rec.state
 		rec.totalFailures++
 		rec.consecutiveFailures++
+		rec.successesInARow = 0
 		rec.lastFailureAt = now
 		rec.lastError = err.Error()
+		rec.lastCause = CauseOf(err)
 		if rec.consecutiveFailures >= t.failureThreshold {
 			rec.state = StateFiring
 			if prevState != StateFiring {
@@ -210,32 +238,10 @@ func (t *Tracker) Snapshot() []UpstreamStatus {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
+	now := t.now()
 	out := make([]UpstreamStatus, 0, len(t.records))
 	for _, rec := range t.records {
-		winTotal := rec.windowPos
-		if rec.windowFilled {
-			winTotal = len(rec.window)
-		}
-		winFail := 0
-		for i := 0; i < winTotal; i++ {
-			if !rec.window[i] {
-				winFail++
-			}
-		}
-		out = append(out, UpstreamStatus{
-			Kind:                rec.kind,
-			Name:                rec.name,
-			State:               rec.state,
-			ConsecutiveFailures: rec.consecutiveFailures,
-			WindowTotal:         winTotal,
-			WindowFailures:      winFail,
-			TotalCalls:          rec.totalCalls,
-			TotalFailures:       rec.totalFailures,
-			LastError:           rec.lastError,
-			LastSuccessAt:       rec.lastSuccessAt,
-			LastFailureAt:       rec.lastFailureAt,
-			UpdatedAt:           rec.updatedAt,
-		})
+		out = append(out, rec.status(now))
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Kind != out[j].Kind {
@@ -244,6 +250,58 @@ func (t *Tracker) Snapshot() []UpstreamStatus {
 		return out[i].Name < out[j].Name
 	})
 	return out
+}
+
+// status is the record as seen at now.
+func (rec *upstreamRecord) status(now time.Time) UpstreamStatus {
+	st := UpstreamStatus{
+		Kind:                rec.kind,
+		Name:                rec.name,
+		ConsecutiveFailures: rec.consecutiveFailures,
+		WindowTotal:         rec.windowPos,
+		TotalCalls:          rec.totalCalls,
+		TotalFailures:       rec.totalFailures,
+		LastSuccessAt:       rec.lastSuccessAt,
+		LastFailureAt:       rec.lastFailureAt,
+		UpdatedAt:           rec.updatedAt,
+	}
+	if rec.windowFilled {
+		st.WindowTotal = len(rec.window)
+	}
+	for _, c := range rec.window[:st.WindowTotal] {
+		recent := now.Sub(c.at) <= recentPeriod
+		if recent {
+			st.RecentTotal++
+		}
+		if !c.ok {
+			st.WindowFailures++
+			if recent {
+				st.RecentFailures++
+			}
+		}
+	}
+	st.State = rec.presentState(st.RecentTotal, st.RecentFailures)
+	if st.State == StateDegraded || st.State == StateFiring {
+		st.Cause = rec.lastCause
+		st.LastError = rec.lastError
+	}
+	return st
+}
+
+// presentState turns the last call's outcome into what can be said now: an
+// old lone failure proves nothing any more, and a success between recent
+// failures does not make the upstream healthy. A firing alert stays firing
+// until a call succeeds, because its RESOLVED event is still to come.
+func (rec *upstreamRecord) presentState(recentTotal, recentFailures int) State {
+	switch {
+	case rec.state == StateDegraded && recentFailures == 0:
+		return StateUnknown
+	case rec.state == StateHealthy && rec.successesInARow < recoveredAfter &&
+		recentFailures >= flakyFailures && recentFailures*flakyShare >= recentTotal:
+		return StateDegraded
+	default:
+		return rec.state
+	}
 }
 
 // ProbeOnce runs one health probe pass across all registered upstreams that

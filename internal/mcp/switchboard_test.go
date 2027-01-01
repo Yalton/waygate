@@ -105,7 +105,7 @@ func TestSwitchboardHTTPRoutingCachingAndAuth(t *testing.T) {
 		var result any
 		switch req.Method {
 		case "initialize":
-			result = map[string]any{"protocolVersion": mcpProtocolVersion, "capabilities": map[string]any{}}
+			result = map[string]any{"protocolVersion": mcpProtocolVersion, "capabilities": map[string]any{"prompts": map[string]any{}, "resources": map[string]any{}}}
 		case "tools/list":
 			docsListCalls.Add(1)
 			result = map[string]any{
