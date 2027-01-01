@@ -114,6 +114,19 @@ func (s *Server) registerAdminRoutes() {
 	s.mux.HandleFunc("DELETE /api/v1/admin/providers/{provider}", s.handleAdminDeleteProvider)
 
 	s.registerAdminKeyRoutes()
+	s.registerBudgetAdminRoutes()
+}
+
+func (s *Server) registerBudgetAdminRoutes() {
+	s.mux.HandleFunc("GET /api/v1/admin/budget/scopes", s.handleAdminListBudgetScopes)
+	s.mux.HandleFunc("GET /api/v1/admin/budget/scopes/{scope}", s.handleAdminGetBudgetScope)
+	s.mux.HandleFunc("PUT /api/v1/admin/budget/scopes/{scope}", s.handleAdminPutBudgetScope)
+	s.mux.HandleFunc("DELETE /api/v1/admin/budget/scopes/{scope}", s.handleAdminDeleteBudgetScope)
+	s.mux.HandleFunc("GET /api/v1/admin/budget/entries", s.handleAdminListBudgetEntries)
+	s.mux.HandleFunc("GET /api/v1/admin/budget/entries/{id}", s.handleAdminGetBudgetEntry)
+	s.mux.HandleFunc("POST /api/v1/admin/budget/entries/{id}/resolve", s.handleAdminResolveBudgetEntry)
+	s.mux.HandleFunc("GET /api/v1/admin/budget/holds", s.handleAdminBudgetHolds)
+	s.mux.HandleFunc("GET /api/v1/admin/budget/denials", s.handleAdminBudgetDenials)
 }
 
 func (s *Server) handleUILogin(w http.ResponseWriter, r *http.Request) {

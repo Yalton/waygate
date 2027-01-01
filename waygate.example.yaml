@@ -32,6 +32,13 @@ auth:
     #   allowed_roles: [disabled]
     #   allowed_namespaces: ["vapula"]
     #   allowed_tools: ["vapula__submit_job", "vapula__job_status"]
+    # Dedicated paid-trial key: frontier role only, no MCP namespaces, no
+    # fallback route, and the only key matched by the studio-paid budget scope
+    # below. Give the Studio/Hermes deployment this key, never the admin token.
+    - name: studio-paid
+      key: "${WAYGATE_STUDIO_PAID_KEY:-wg-studio-paid-dev-key}"
+      allowed_roles: ["frontier"]
+      allowed_namespaces: ["disabled"]
 
 # Model calls have no Waygate timeout: a call ends only when the client
 # disconnects or the upstream finishes or fails. Roles and providers have no
@@ -61,6 +68,13 @@ providers:
     type: anthropic
     api_key: "${ANTHROPIC_API_KEY:-}"
     max_retries: 1
+
+  # Paid trial provider pinned for the frontier role (no fallback targets).
+  deepseek:
+    type: openai
+    base_url: "${DEEPSEEK_BASE_URL:-https://api.deepseek.com}"
+    api_key: "${DEEPSEEK_API_KEY:-}"
+    max_retries: 0
 
 roles:
   local-fast:
@@ -97,13 +111,12 @@ roles:
     #   temperature: 0.2
 
   frontier:
-    provider: anthropic
-    model: "${FRONTIER_MODEL:-claude-sonnet-4-20250514}"
-    description: "Frontier hosted reasoning model"
-    allow_fallback: true
-    fallbacks:
-      - provider: openai
-        model: "${OPENAI_FALLBACK_MODEL:-gpt-4o}"
+    provider: deepseek
+    model: "${FRONTIER_MODEL:-deepseek-flash}"
+    description: "Frontier hosted reasoning model (pinned backend, no fallback)"
+    allow_fallback: false
+    fallbacks: []
+    max_output_tokens: 200000
 
   embed:
     provider: openai
@@ -135,6 +148,29 @@ mcp:
     #   args: ["-y", "@modelcontextprotocol/server-filesystem", "."]
     #   description: "Local filesystem MCP server"
     #   enabled: false
+
+# Durable per-request budget admission and cost ledger. A scope matches a
+# virtual key name and role; before every provider forward it atomically
+# reserves worst-case input tokens (every request byte plus image_tokens per
+# image block, including tool/vision prompts) plus bounded output tokens times
+# retry attempts. An unaffordable request is denied before any provider call.
+budget:
+  # Defaults to <state_file>.budget.json when state_file is configured.
+  ledger_file: "${WAYGATE_BUDGET_LEDGER_FILE:-}"
+  scopes:
+    studio-paid:
+      cap_usd: 5
+      keys: [studio-paid]
+      roles: [frontier]
+      max_input_tokens: 1200000
+      max_output_tokens: 200000
+      image_tokens: 4096
+      prices:
+        deepseek/deepseek-flash:
+          input_usd_per_million_tokens: 0.30
+          cached_input_usd_per_million_tokens: 0.006
+          cache_write_usd_per_million_tokens: 0.30
+          output_usd_per_million_tokens: 1.20
 
 # Rolling upstream health tracking and deduplicated FIRING/RESOLVED webhooks
 health:

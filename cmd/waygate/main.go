@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/waygate-ai/waygate/internal/budget"
 	"github.com/waygate-ai/waygate/internal/cli"
 	"github.com/waygate-ai/waygate/internal/config"
 	"github.com/waygate-ai/waygate/internal/health"
@@ -175,10 +176,18 @@ func runServe(args []string) error {
 	}
 	cfg := st.EffectiveConfig()
 
+	ledger, err := budget.Open(cfg.Budget.LedgerFile)
+	if err != nil {
+		return err
+	}
+	if cfg.Budget.LedgerFile != "" {
+		log.Printf("budget ledger: %s (scopes=%d)", cfg.Budget.LedgerFile, len(cfg.Budget.Scopes))
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	r, err := router.New(ctx, cfg)
+	r, err := router.New(ctx, cfg, router.WithBudgetLedger(ledger))
 	if err != nil {
 		return err
 	}

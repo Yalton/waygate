@@ -19,6 +19,7 @@ type Config struct {
 	Roles     map[string]RoleConfig     `yaml:"roles"`
 	MCP       MCPConfig                 `yaml:"mcp"`
 	Health    HealthConfig              `yaml:"health"`
+	Budget    BudgetConfig              `yaml:"budget,omitempty"`
 }
 
 // ServerConfig controls the HTTP listener and timeouts.
@@ -311,6 +312,11 @@ func Parse(raw []byte, lookup func(string) (string, bool)) (*Config, error) {
 			cfg.Auth.AdminToken = strings.TrimSpace(v)
 		}
 	}
+	if strings.TrimSpace(cfg.Budget.LedgerFile) == "" {
+		if v, ok := lookup("WAYGATE_BUDGET_LEDGER_FILE"); ok && strings.TrimSpace(v) != "" {
+			cfg.Budget.LedgerFile = strings.TrimSpace(v)
+		}
+	}
 	cfg.ApplyDefaults()
 	if err := cfg.Validate(); err != nil {
 		return nil, err
@@ -375,7 +381,24 @@ func (c *Config) ApplyDefaults() {
 			c.Health.Webhooks[i].TimeoutSeconds = 10
 		}
 	}
+	if strings.TrimSpace(c.Budget.LedgerFile) == "" && len(c.Budget.Scopes) > 0 {
+		if sf := strings.TrimSpace(c.Server.StateFile); sf != "" {
+			c.Budget.LedgerFile = sf + ".budget.json"
+		} else {
+			c.Budget.LedgerFile = "waygate-budget.json"
+		}
+	}
+	for name, s := range c.Budget.Scopes {
+		if s.ImageTokens == 0 {
+			s.ImageTokens = DefaultBudgetImageTokens
+		}
+		c.Budget.Scopes[name] = s
+	}
 }
+
+// DefaultBudgetImageTokens is the default worst-case image token charge per
+// image block when a budget scope does not set image_tokens.
+const DefaultBudgetImageTokens = 4096
 
 // Validate checks internal consistency of the configuration.
 func (c *Config) Validate() error {
@@ -464,6 +487,10 @@ func (c *Config) Validate() error {
 		}
 	}
 
+	if err := c.Budget.Validate(); err != nil {
+		errs = append(errs, err)
+	}
+
 	return errors.Join(errs...)
 }
 
@@ -507,6 +534,12 @@ func (c *Config) Clone() *Config {
 	}
 	if len(c.Health.Webhooks) > 0 {
 		cp.Health.Webhooks = append([]WebhookConfig(nil), c.Health.Webhooks...)
+	}
+	if c.Budget.Scopes != nil {
+		cp.Budget.Scopes = make(map[string]BudgetScopeConfig, len(c.Budget.Scopes))
+		for k, v := range c.Budget.Scopes {
+			cp.Budget.Scopes[k] = v.Clone()
+		}
 	}
 	return &cp
 }

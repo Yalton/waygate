@@ -27,6 +27,9 @@ type Overlay struct {
 	// AddedKeys are virtual keys created at runtime, by name. They hold the
 	// SHA-256 of the secret, never the secret.
 	AddedKeys map[string]AddedKey `json:"added_keys,omitempty"`
+	// BudgetScopes override or add budget admission scope definitions.
+	BudgetScopes        map[string]config.BudgetScopeConfig `json:"budget_scopes,omitempty"`
+	DeletedBudgetScopes map[string]bool                     `json:"deleted_budget_scopes,omitempty"`
 }
 
 func (o *Overlay) initMaps() {
@@ -54,18 +57,26 @@ func (o *Overlay) initMaps() {
 	if o.AddedKeys == nil {
 		o.AddedKeys = make(map[string]AddedKey)
 	}
+	if o.BudgetScopes == nil {
+		o.BudgetScopes = make(map[string]config.BudgetScopeConfig)
+	}
+	if o.DeletedBudgetScopes == nil {
+		o.DeletedBudgetScopes = make(map[string]bool)
+	}
 }
 
 func (o Overlay) clone() Overlay {
 	out := Overlay{
-		Providers:        make(map[string]config.ProviderConfig, len(o.Providers)),
-		DeletedProviders: make(map[string]bool, len(o.DeletedProviders)),
-		Roles:            make(map[string]config.RoleConfig, len(o.Roles)),
-		DeletedRoles:     make(map[string]bool, len(o.DeletedRoles)),
-		MCPServers:       make(map[string]config.MCPServerConfig, len(o.MCPServers)),
-		DeletedMCPs:      make(map[string]bool, len(o.DeletedMCPs)),
-		KeyScopes:        make(map[string]config.KeyScope, len(o.KeyScopes)),
-		AddedKeys:        make(map[string]AddedKey, len(o.AddedKeys)),
+		Providers:           make(map[string]config.ProviderConfig, len(o.Providers)),
+		DeletedProviders:    make(map[string]bool, len(o.DeletedProviders)),
+		Roles:               make(map[string]config.RoleConfig, len(o.Roles)),
+		DeletedRoles:        make(map[string]bool, len(o.DeletedRoles)),
+		MCPServers:          make(map[string]config.MCPServerConfig, len(o.MCPServers)),
+		DeletedMCPs:         make(map[string]bool, len(o.DeletedMCPs)),
+		KeyScopes:           make(map[string]config.KeyScope, len(o.KeyScopes)),
+		AddedKeys:           make(map[string]AddedKey, len(o.AddedKeys)),
+		BudgetScopes:        make(map[string]config.BudgetScopeConfig, len(o.BudgetScopes)),
+		DeletedBudgetScopes: make(map[string]bool, len(o.DeletedBudgetScopes)),
 	}
 	for k, v := range o.Providers {
 		out.Providers[k] = v
@@ -90,6 +101,12 @@ func (o Overlay) clone() Overlay {
 	}
 	for k, v := range o.AddedKeys {
 		out.AddedKeys[k] = v.clone()
+	}
+	for k, v := range o.BudgetScopes {
+		out.BudgetScopes[k] = v.Clone()
+	}
+	for k, v := range o.DeletedBudgetScopes {
+		out.DeletedBudgetScopes[k] = v
 	}
 	return out
 }
@@ -260,6 +277,15 @@ func applyOverlay(cfg *config.Config, ov Overlay,
 		if scope, ok := ov.KeyScopes[vk.Name]; ok {
 			cfg.Auth.VirtualKeys[i] = scope.ApplyTo(vk)
 		}
+	}
+	if cfg.Budget.Scopes == nil {
+		cfg.Budget.Scopes = make(map[string]config.BudgetScopeConfig)
+	}
+	for name := range ov.DeletedBudgetScopes {
+		delete(cfg.Budget.Scopes, name)
+	}
+	for name, scope := range ov.BudgetScopes {
+		cfg.Budget.Scopes[name] = scope.Clone()
 	}
 }
 
