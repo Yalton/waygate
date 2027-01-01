@@ -332,7 +332,7 @@ func (s *Switchboard) HandleJSONRPC(ctx context.Context, raw []byte, vk *config.
 	if !ok {
 		return marshalRPCError(req.ID, -32601, "method not found: "+req.Method), false
 	}
-	return handler(s, ctx, req, vk), false
+	return handler(s, withCaller(ctx, vk), req, vk), false
 }
 
 // rpcMethods maps each supported MCP JSON-RPC method to its handler.

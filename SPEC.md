@@ -69,6 +69,8 @@ On shutdown (SIGTERM) Waygate gives in-flight calls 10 s, then cancels them and 
 | `GET /api/v1/catalog` | client key | Roles, MCP namespaces and tools, and upstream health the key may see. Each namespace has a `status` (`ok`, `loading`, or the failure cause `down`, `misconfigured`, `erroring`) and `not_offered`, the optional MCP features it lacks |
 | `POST /api/v1/catalog/refresh` | client key | Same as the catalog, after re-fetching every upstream tool list |
 
+With `caller_header` set on an HTTP MCP server, Waygate sends the name of the calling virtual key in that header on `tools/call`, `resources/read` and `prompts/get`. The name comes from the key the request was authenticated with, so a caller cannot choose another one, and the server must accept the header only together with Waygate's own token. Session setup and tool-list loads are shared by all callers and carry no name; neither do calls when no virtual keys are configured. The server sees a renamed or re-created key by its name alone.
+
 ### Admin API
 
 `PUT` creates or replaces, applies at once without a restart, and persists to the state file. Responses redact secrets as `••••••••`; sending that placeholder back on `PUT` or `test` keeps the saved value. A secret value in a `PUT` is written to the state file encrypted with `WAYGATE_STATE_KEY`, or kept as written when it is a `${VAR}` reference; without the key a plain secret gets 400 `validation_error`.

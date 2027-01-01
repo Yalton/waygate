@@ -232,6 +232,11 @@ func (u *HTTPUpstream) doHTTP(ctx context.Context, sid, method string, params js
 			httpReq.Header.Set(k, v)
 		}
 	}
+	if h := u.cfg.CallerHeader; h != "" && onBehalfOfCaller[method] {
+		if name := callerFrom(ctx); name != "" {
+			httpReq.Header.Set(h, name)
+		}
+	}
 
 	resp, err := u.client.Do(httpReq)
 	if err != nil {

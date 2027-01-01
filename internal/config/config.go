@@ -149,8 +149,12 @@ type MCPServerConfig struct {
 	Env            map[string]string `yaml:"env,omitempty" json:"env,omitempty"`
 	TimeoutSeconds int               `yaml:"timeout_seconds,omitempty" json:"timeout_seconds,omitempty"`
 	HealthURL      string            `yaml:"health_url,omitempty" json:"health_url,omitempty"`
-	Description    string            `yaml:"description,omitempty" json:"description,omitempty"`
-	Enabled        *bool             `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	// CallerHeader names an HTTP header that tells the upstream who is
+	// calling: the name of the virtual key, which no caller can choose.
+	// Empty sends nothing.
+	CallerHeader string `yaml:"caller_header,omitempty" json:"caller_header,omitempty"`
+	Description  string `yaml:"description,omitempty" json:"description,omitempty"`
+	Enabled      *bool  `yaml:"enabled,omitempty" json:"enabled,omitempty"`
 }
 
 // IsEnabled reports whether this MCP upstream is enabled (defaults to true).
@@ -472,6 +476,9 @@ func (c *Config) Validate() error {
 		}
 		if !srv.IsEnabled() {
 			continue
+		}
+		if err := srv.checkCallerHeader(); err != nil {
+			errs = append(errs, fmt.Errorf("mcp.servers.%s: %w", ns, err))
 		}
 		switch srv.Transport {
 		case "http":

@@ -123,6 +123,25 @@ func reorderFlagsFirst(args []string, boolFlags map[string]bool) []string {
 	return append(flags, pos...)
 }
 
+// headerMap turns repeated K=V flags and an optional bearer token into headers.
+func headerMap(pairs []string, bearer string) (map[string]string, error) {
+	hdrMap := make(map[string]string)
+	for _, h := range pairs {
+		k, v, ok := strings.Cut(h, "=")
+		if !ok || strings.TrimSpace(k) == "" {
+			return nil, fmt.Errorf("invalid --header %q (expected K=V)", h)
+		}
+		hdrMap[strings.TrimSpace(k)] = strings.TrimSpace(v)
+	}
+	if b := strings.TrimSpace(bearer); b != "" {
+		if !strings.HasPrefix(strings.ToLower(b), "bearer ") {
+			b = "Bearer " + b
+		}
+		hdrMap["Authorization"] = b
+	}
+	return hdrMap, nil
+}
+
 // RunMCPCommand executes `waygate mcp <list|add|remove|test> ...`.
 func RunMCPCommand(args []string, out io.Writer) error {
 	if len(args) == 0 {
@@ -180,28 +199,18 @@ func RunMCPCommand(args []string, out io.Writer) error {
 		desc := fs.String("description", "", "Description")
 		timeout := fs.Int("timeout", 30, "Timeout in seconds")
 		fs.Var(&headers, "header", "Extra header K=V (repeatable)")
+		callerHeader := fs.String("caller-header", "", "Header that carries the calling key's name to the server")
 		if err := fs.Parse(reorderFlagsFirst(rest, nil)); err != nil {
 			return err
 		}
 		pos := fs.Args()
 		if len(pos) < 2 {
-			return errors.New("usage: waygate mcp add <namespace> <url> [--header K=V] [--bearer TOKEN]")
+			return errors.New("usage: waygate mcp add <namespace> <url> [--header K=V] [--bearer TOKEN] [--caller-header NAME]")
 		}
 		ns, targetURL := pos[0], pos[1]
-		hdrMap := make(map[string]string)
-		for _, h := range headers {
-			k, v, ok := strings.Cut(h, "=")
-			if !ok || strings.TrimSpace(k) == "" {
-				return fmt.Errorf("invalid --header %q (expected K=V)", h)
-			}
-			hdrMap[strings.TrimSpace(k)] = strings.TrimSpace(v)
-		}
-		if strings.TrimSpace(*bearer) != "" {
-			b := strings.TrimSpace(*bearer)
-			if !strings.HasPrefix(strings.ToLower(b), "bearer ") {
-				b = "Bearer " + b
-			}
-			hdrMap["Authorization"] = b
+		hdrMap, err := headerMap(headers, *bearer)
+		if err != nil {
+			return err
 		}
 		c, err := newAdminClient(*baseURL, *token)
 		if err != nil {
@@ -213,6 +222,7 @@ func RunMCPCommand(args []string, out io.Writer) error {
 			Headers:        hdrMap,
 			Description:    *desc,
 			TimeoutSeconds: *timeout,
+			CallerHeader:   *callerHeader,
 		}
 		if _, err := c.do(http.MethodPut, "/api/v1/admin/mcp/"+url.PathEscape(ns), payload); err != nil {
 			return err
