@@ -923,7 +923,7 @@
     async function saveProvider() {
       const name = document.getElementById('prov-name').value.trim();
       if (!name) return showToast('Provider name is required', true);
-      const payload = {
+      const fields = {
         type: document.getElementById('prov-type').value,
         base_url: document.getElementById('prov-url').value.trim(),
         keyless: document.getElementById('prov-keyless').checked,
@@ -931,7 +931,11 @@
         priority_header: document.getElementById('prov-prio').value.trim()
       };
       try {
-        await api('PUT', '/api/v1/admin/providers/' + encodeURIComponent(name), payload);
+        // As in saveRole: keep the settings this form does not show
+        // (priority_keys, extra_headers, health_url, max_retries, allow_private_network).
+        const path = '/api/v1/admin/providers/' + encodeURIComponent(name);
+        const saved = document.getElementById('prov-name').disabled ? (await api('GET', path)).provider : {};
+        await api('PUT', path, Object.assign(saved, fields));
         location.reload();
       } catch (err) {
         showToast('Save failed: ' + err.message, true);
