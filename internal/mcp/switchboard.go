@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/waygate-ai/waygate/internal/config"
+	"github.com/waygate-ai/waygate/internal/health"
 )
 
 // JSONRPCRequest is a standard JSON-RPC 2.0 request or notification.
@@ -33,6 +35,10 @@ type JSONRPCResponse struct {
 type JSONRPCError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
+
+	// local marks an error Waygate made itself (the subprocess exited), as
+	// opposed to one the upstream sent.
+	local bool
 }
 
 // Tool represents an MCP tool definition.
@@ -62,6 +68,8 @@ type Upstream interface {
 	Namespace() string
 	Transport() string
 	Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error)
+	Capabilities(ctx context.Context) (Capabilities, error)
+	KnownCapabilities() Capabilities
 	Close() error
 }
 
@@ -69,6 +77,7 @@ type cachedTools struct {
 	tools     []Tool
 	fetchedAt time.Time
 	lastErr   string
+	cause     health.Cause
 }
 
 type upstreamEntry struct {
@@ -91,6 +100,7 @@ type Switchboard struct {
 	cacheMu  sync.RWMutex
 	cache    map[string]cachedTools
 	cacheGen map[string]uint64
+	loads    map[string]*toolLoad
 }
 
 type toolsChangedNotifier interface {
@@ -126,6 +136,7 @@ func NewSwitchboard(cfg config.MCPConfig) *Switchboard {
 		order:    make([]string, 0, len(cfg.Servers)),
 		cache:    make(map[string]cachedTools, len(cfg.Servers)),
 		cacheGen: make(map[string]uint64, len(cfg.Servers)),
+		loads:    make(map[string]*toolLoad, len(cfg.Servers)),
 	}
 	for ns, srvCfg := range cfg.Servers {
 		if !srvCfg.IsEnabled() {
@@ -271,7 +282,11 @@ func (s *Switchboard) callUpstream(ctx context.Context, ns, method string, param
 	// A call the client (or a Waygate shutdown) cancelled says nothing about
 	// the upstream's health.
 	if obs != nil && (err == nil || !errors.Is(ctx.Err(), context.Canceled)) {
-		obs(ns, err)
+		if refusedRequest(method, err) {
+			obs(ns, nil)
+		} else {
+			obs(ns, err)
+		}
 	}
 	return res, err
 }
@@ -287,53 +302,17 @@ func (s *Switchboard) Refresh(ctx context.Context) map[string]error {
 	}
 	s.cacheMu.Unlock()
 
+	results := make([]error, len(namespaces))
+	eachNamespace(namespaces, func(i int, ns string) {
+		_, results[i] = s.fetchToolsForNamespace(ctx, ns, true)
+	})
 	errs := make(map[string]error)
-	for _, ns := range namespaces {
-		if _, err := s.fetchToolsForNamespace(ctx, ns, true); err != nil {
-			errs[ns] = err
+	for i, err := range results {
+		if err != nil {
+			errs[namespaces[i]] = err
 		}
 	}
 	return errs
-}
-
-func (s *Switchboard) fetchToolsForNamespace(ctx context.Context, ns string, force bool) ([]Tool, error) {
-	s.cacheMu.RLock()
-	c, ok := s.cache[ns]
-	gen := s.cacheGen[ns]
-	s.cacheMu.RUnlock()
-	if !force && ok && time.Since(c.fetchedAt) < s.ttl && c.lastErr == "" {
-		return c.tools, nil
-	}
-
-	raw, err := s.callUpstream(ctx, ns, "tools/list", json.RawMessage(`{}`))
-	if err != nil {
-		s.cacheMu.Lock()
-		if s.cacheGen[ns] == gen {
-			prev := s.cache[ns]
-			prev.lastErr = err.Error()
-			prev.fetchedAt = time.Now()
-			s.cache[ns] = prev
-		}
-		s.cacheMu.Unlock()
-		return nil, err
-	}
-
-	var listResp struct {
-		Tools []Tool `json:"tools"`
-	}
-	if err := json.Unmarshal(raw, &listResp); err != nil {
-		return nil, fmt.Errorf("decode tools/list from %q: %w", ns, err)
-	}
-
-	s.cacheMu.Lock()
-	if s.cacheGen[ns] == gen {
-		s.cache[ns] = cachedTools{
-			tools:     listResp.Tools,
-			fetchedAt: time.Now(),
-		}
-	}
-	s.cacheMu.Unlock()
-	return listResp.Tools, nil
 }
 
 // HandleJSONRPC processes one JSON-RPC 2.0 request for /mcp.
@@ -426,15 +405,13 @@ func (s *Switchboard) rpcPing(ctx context.Context, req JSONRPCRequest, vk *confi
 // rpcToolsList handles the MCP tools/list method.
 func (s *Switchboard) rpcToolsList(ctx context.Context, req JSONRPCRequest, vk *config.VirtualKey) []byte {
 	tools := make([]Tool, 0)
-	for _, ns := range s.Namespaces() {
-		if !NamespaceAllowed(vk, ns) {
-			continue
-		}
-		nsTools, err := s.fetchToolsForNamespace(ctx, ns, false)
-		if err != nil {
-			continue
-		}
-		for _, t := range nsTools {
+	namespaces := slices.DeleteFunc(s.Namespaces(), func(ns string) bool { return !NamespaceAllowed(vk, ns) })
+	lists := make([][]Tool, len(namespaces))
+	eachNamespace(namespaces, func(i int, ns string) {
+		lists[i], _ = s.fetchToolsForNamespace(ctx, ns, false)
+	})
+	for i, ns := range namespaces {
+		for _, t := range lists[i] {
 			if !ToolAllowed(vk, ns, t.Name) {
 				continue
 			}
@@ -518,18 +495,12 @@ func (s *Switchboard) rpcToolsCall(ctx context.Context, req JSONRPCRequest, vk *
 // rpcResourcesList handles the MCP resources/list method.
 func (s *Switchboard) rpcResourcesList(ctx context.Context, req JSONRPCRequest, vk *config.VirtualKey) []byte {
 	resources := make([]Resource, 0)
-	for _, ns := range s.Namespaces() {
-		if !WholeNamespaceAllowed(vk, ns) {
-			continue
-		}
-		rawRes, err := s.callUpstream(ctx, ns, "resources/list", json.RawMessage(`{}`))
-		if err != nil {
-			continue
-		}
+	namespaces, answers := s.listOptional(ctx, vk, "resources/list", func(c Capabilities) bool { return c.Resources })
+	for i, ns := range namespaces {
 		var lr struct {
 			Resources []Resource `json:"resources"`
 		}
-		if err := json.Unmarshal(rawRes, &lr); err != nil {
+		if err := json.Unmarshal(answers[i], &lr); err != nil {
 			continue
 		}
 		for _, r := range lr.Resources {
@@ -567,18 +538,12 @@ func (s *Switchboard) rpcResourcesRead(ctx context.Context, req JSONRPCRequest, 
 // rpcPromptsList handles the MCP prompts/list method.
 func (s *Switchboard) rpcPromptsList(ctx context.Context, req JSONRPCRequest, vk *config.VirtualKey) []byte {
 	prompts := make([]Prompt, 0)
-	for _, ns := range s.Namespaces() {
-		if !WholeNamespaceAllowed(vk, ns) {
-			continue
-		}
-		rawRes, err := s.callUpstream(ctx, ns, "prompts/list", json.RawMessage(`{}`))
-		if err != nil {
-			continue
-		}
+	namespaces, answers := s.listOptional(ctx, vk, "prompts/list", func(c Capabilities) bool { return c.Prompts })
+	for i, ns := range namespaces {
 		var lp struct {
 			Prompts []Prompt `json:"prompts"`
 		}
-		if err := json.Unmarshal(rawRes, &lp); err != nil {
+		if err := json.Unmarshal(answers[i], &lp); err != nil {
 			continue
 		}
 		for _, p := range lp.Prompts {

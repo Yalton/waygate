@@ -2,6 +2,7 @@ package ui
 
 import (
 	"bytes"
+	"context"
 	"embed"
 	"encoding/json"
 	"fmt"
@@ -16,10 +17,16 @@ import (
 	"github.com/waygate-ai/waygate/internal/mcp"
 )
 
-//go:embed templates/index.html templates/keys.html
+//go:embed templates/*.html
 var templateFS embed.FS
 
-var indexTmpl = template.Must(template.ParseFS(templateFS, "templates/index.html", "templates/keys.html"))
+var indexTmpl = template.Must(template.New("index.html").
+	Funcs(template.FuncMap{"brief": brief, "ago": ago}).
+	ParseFS(templateFS, "templates/*.html"))
+
+// catalogWait bounds how long the page waits for MCP servers that have not
+// listed their tools yet. Their loads go on, and the page says "loading".
+const catalogWait = 5 * time.Second
 
 //go:embed static/favicon.ico static/logo.png
 var staticFS embed.FS
@@ -67,13 +74,18 @@ type ProviderRow struct {
 
 // MCPRow combines live catalog metadata with redacted server configuration.
 type MCPRow struct {
-	Namespace      string
-	Transport      string
-	Endpoint       string
-	Description    string
-	ToolCount      int
-	Tools          []string
-	LastError      string
+	Namespace   string
+	Transport   string
+	Endpoint    string
+	Description string
+	ToolCount   int
+	ToolDetails []mcp.ToolInfo
+	// Status is mcp.StatusOK, mcp.StatusLoading or the health cause of the
+	// failed tool-list load that LastError describes.
+	Status    string
+	LastError string
+	// NotOffered names the optional MCP features this server lacks.
+	NotOffered     []string
 	HasAuthHeader  bool
 	TimeoutSeconds int
 	// Disabled is true when the server is configured with enabled: false, so
@@ -95,12 +107,22 @@ type KeyRow struct {
 	// Runtime is true for a key created through the admin API rather than
 	// defined in waygate.yaml; only such keys can be deleted from the UI.
 	Runtime bool `json:"runtime"`
-	// ToolEntries is set when the key has argument limits: its tools, each
-	// with the limits on its arguments, so a limit shows on its own tool.
-	ToolEntries []ToolEntry `json:"-"`
+	// ToolGroups lists the key's tools by namespace, each with the limits on
+	// its arguments, so a limit shows on its own tool.
+	ToolGroups []ToolGroup `json:"-"`
+	ToolTotal  int         `json:"-"`
 	// ToolsAll is true when the key may reach every tool (the list is empty
 	// or "*"), shown before any limited tools.
 	ToolsAll bool `json:"-"`
+}
+
+// ToolGroup is the part of a key's tool list that is in one namespace.
+type ToolGroup struct {
+	Namespace string
+	Entries   []ToolEntry
+	// Open is true when the group shows unfolded: it is short, or it has
+	// argument limits, which must not be overlooked.
+	Open bool
 }
 
 // ToolEntry is one tool in the Keys panel with its argument limits.
@@ -149,7 +171,18 @@ type PageData struct {
 	KeysEditable  bool
 	Health        []health.UpstreamStatus
 	TotalTools    int
-	FiringCount   int
+	// ToolSummary counts the tools and the namespaces they are in.
+	ToolSummary string
+	FiringCount int
+	// Problems lists what is failing now, for the summary on top.
+	Problems []Problem
+}
+
+// Problem is one upstream that is failing now.
+type Problem struct {
+	Name  string
+	Cause string
+	What  string
 }
 
 // DataProvider supplies live snapshots to the status UI handler.
@@ -227,7 +260,9 @@ func BuildPageData(r *http.Request, dp DataProvider) PageData {
 
 	catalogByNS := make(map[string]mcp.NamespaceCatalog)
 	if dp.Switchboard != nil {
-		for _, c := range dp.Switchboard.Catalog(r.Context(), nil, false) {
+		ctx, cancel := context.WithTimeout(r.Context(), catalogWait)
+		defer cancel()
+		for _, c := range dp.Switchboard.Catalog(ctx, nil, false) {
 			catalogByNS[c.Namespace] = c
 		}
 	}
@@ -254,8 +289,10 @@ func BuildPageData(r *http.Request, dp DataProvider) PageData {
 			Transport:   cat.Transport,
 			Description: cat.Description,
 			ToolCount:   cat.ToolCount,
-			Tools:       cat.Tools,
+			ToolDetails: cat.Details,
+			Status:      cat.Status,
 			LastError:   cat.LastError,
+			NotOffered:  cat.NotOffered,
 		}
 		if cfg != nil {
 			if srv, ok := cfg.MCP.Servers[ns]; ok {
@@ -285,6 +322,8 @@ func BuildPageData(r *http.Request, dp DataProvider) PageData {
 		data.Namespaces = append(data.Namespaces, row)
 	}
 
+	data.ToolSummary = toolSummary(data.Namespaces)
+
 	if dp.Keys != nil {
 		data.KeysEditable = true
 		var roles map[string]config.RoleConfig
@@ -302,8 +341,73 @@ func BuildPageData(r *http.Request, dp DataProvider) PageData {
 			}
 		}
 	}
+	data.Problems = problems(data.Namespaces, data.Health)
 
 	return data
+}
+
+// problems names each upstream that is failing now once: its failed calls, or
+// else its failed tool-list load.
+func problems(namespaces []MCPRow, statuses []health.UpstreamStatus) []Problem {
+	var out []Problem
+	seen := map[string]bool{}
+	for _, h := range statuses {
+		if h.Cause == "" {
+			continue
+		}
+		what := fmt.Sprintf("%s: %d of %d calls failed in the last 15 minutes", h.Kind, h.RecentFailures, h.RecentTotal)
+		if h.RecentTotal == 0 {
+			what = fmt.Sprintf("%s: the last %d calls failed, none since %s", h.Kind, h.ConsecutiveFailures, ago(h.LastFailureAt))
+		}
+		out = append(out, Problem{Name: h.Name, Cause: string(h.Cause), What: what})
+		if h.Kind == "mcp" {
+			seen[h.Name] = true
+		}
+	}
+	for _, ns := range namespaces {
+		if ns.LastError != "" && !ns.Disabled && !seen[ns.Namespace] {
+			out = append(out, Problem{Name: ns.Namespace, Cause: ns.Status, What: "mcp: its tool list could not be loaded"})
+		}
+	}
+	return out
+}
+
+func toolSummary(rows []MCPRow) string {
+	tools, namespaces := 0, 0
+	for _, r := range rows {
+		if r.ToolCount > 0 {
+			tools += r.ToolCount
+			namespaces++
+		}
+	}
+	return fmt.Sprintf("%d tools in %d namespaces", tools, namespaces)
+}
+
+// briefLength is how much of a long error or description shows unfolded.
+const briefLength = 160
+
+// brief returns the start of text, or all of it when it is short.
+func brief(text string) string {
+	runes := []rune(text)
+	if len(runes) <= briefLength {
+		return text
+	}
+	return strings.TrimSpace(string(runes[:briefLength])) + "…"
+}
+
+// ago says how long ago t was, in its largest whole unit.
+func ago(t time.Time) string {
+	d := time.Since(t)
+	switch {
+	case d < time.Minute:
+		return "just now"
+	case d < time.Hour:
+		return fmt.Sprintf("%d min ago", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%d h ago", int(d.Hours()))
+	default:
+		return fmt.Sprintf("%d days ago", int(d.Hours()/24))
+	}
 }
 
 // healthRank orders Upstream Health rows so trouble shows first.
@@ -337,6 +441,7 @@ func keyRows(views []config.KeyView, roles map[string]config.RoleConfig) []KeyRo
 				noRoles = false
 			}
 		}
+		entries, all := toolEntries(v.AllowedTools, v.AllowedToolArgs)
 		rows = append(rows, KeyRow{
 			Name:       v.Name,
 			Roles:      v.AllowedRoles,
@@ -345,10 +450,10 @@ func keyRows(views []config.KeyView, roles map[string]config.RoleConfig) []KeyRo
 			Overridden: v.Overridden,
 			NoRoles:    noRoles,
 			Runtime:    v.Source == config.KeySourceRuntime,
+			ToolGroups: toolGroups(entries),
+			ToolTotal:  len(entries),
+			ToolsAll:   all,
 		})
-		if len(v.AllowedToolArgs) > 0 {
-			rows[len(rows)-1].ToolEntries, rows[len(rows)-1].ToolsAll = toolEntries(v.AllowedTools, v.AllowedToolArgs)
-		}
 	}
 	return rows
 }
@@ -438,4 +543,32 @@ func toolEntries(tools []string, limits config.ToolArgLimits) ([]ToolEntry, bool
 		out = append(out, e)
 	}
 	return out, all
+}
+
+// openGroupSize is the largest tool group a key row shows unfolded.
+const openGroupSize = 4
+
+// toolGroups splits entries by namespace, sorted.
+func toolGroups(entries []ToolEntry) []ToolGroup {
+	byNS := map[string]*ToolGroup{}
+	for _, e := range entries {
+		ns, _, ok := mcp.ParseNamespacedName(e.Name)
+		if !ok {
+			ns = e.Name
+		}
+		g := byNS[ns]
+		if g == nil {
+			g = &ToolGroup{Namespace: ns}
+			byNS[ns] = g
+		}
+		g.Entries = append(g.Entries, e)
+		g.Open = g.Open || len(e.Limits) > 0
+	}
+	out := make([]ToolGroup, 0, len(byNS))
+	for _, g := range byNS {
+		g.Open = g.Open || len(g.Entries) <= openGroupSize
+		out = append(out, *g)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Namespace < out[j].Namespace })
+	return out
 }

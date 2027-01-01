@@ -30,7 +30,7 @@ func newToolAllowlistUpstream(t *testing.T, calls *atomic.Int32) *httptest.Serve
 		var result any
 		switch req.Method {
 		case "initialize":
-			result = map[string]any{"protocolVersion": mcpProtocolVersion, "capabilities": map[string]any{}}
+			result = map[string]any{"protocolVersion": mcpProtocolVersion, "capabilities": map[string]any{"prompts": map[string]any{}, "resources": map[string]any{}}}
 		case "tools/list":
 			result = map[string]any{"tools": []map[string]any{
 				{"name": "submit_job"}, {"name": "job_status"}, {"name": "stop_job"}, {"name": "jobs.purge"}, {"name": "a.b"}, {"name": "a_b"},

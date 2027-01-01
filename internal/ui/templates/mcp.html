@@ -1,0 +1,128 @@
+{{/* MCP panels: the switchboard table and the searchable tool list. Included by index.html. */}}
+
+{{/* long-text shows a text short enough to read at once, or its start with the rest folded. */}}
+{{ define "long-text" }}{{ $b := brief . }}{{ if eq $b . }}<span class="long-text">{{ . }}</span>{{ else }}<details class="long-text"><summary>{{ $b }}</summary><div class="full-text">{{ . }}</div></details>{{ end }}{{ end }}
+
+{{ define "mcp-panel" }}
+    <section>
+      <div class="section-head">
+        <h2>MCP Switchboard (/mcp)</h2>
+        {{ if .IsAdmin }}
+        <button onclick="openMCPModal()">+ Add MCP Server</button>
+        {{ end }}
+      </div>
+      {{ if .Namespaces }}
+      <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Namespace</th>
+            <th>Transport</th>
+            <th>Endpoint</th>
+            <th>Tools</th>
+            <th>Tool list</th>
+            {{ if .IsAdmin }}<th class="actions">Actions</th>{{ end }}
+          </tr>
+        </thead>
+        <tbody>
+          {{ range .Namespaces }}
+          <tr>
+            <td data-label="Namespace"><code>{{ .Namespace }}</code></td>
+            <td data-label="Transport"><code>{{ .Transport }}</code></td>
+            <td data-label="Endpoint" class="wrap"><code>{{ .Endpoint }}</code>{{ if .HasAuthHeader }} <span class="badge badge-unknown">auth ••••••••</span>{{ end }}</td>
+            <td data-label="Tools">{{ .ToolCount }}</td>
+            <td data-label="Tool list" class="wrap">
+              {{ if .Disabled }}<span class="badge badge-unknown">disabled</span>
+              {{ else if eq .Status "ok" }}<span class="badge badge-healthy">loaded</span>{{ if .NotOffered }} <span class="quiet">no {{ range $i, $f := .NotOffered }}{{ if $i }} or {{ end }}{{ $f }}{{ end }} (optional)</span>{{ end }}
+              {{ else if eq .Status "loading" }}<span class="badge badge-unknown">loading</span> <span class="quiet">not answered yet; reload the page to look again</span>
+              {{ else }}<span class="badge badge-{{ .Status }}">{{ .Status }}</span> <span class="error-text">{{ template "long-text" .LastError }}</span>{{ end }}
+            </td>
+            {{ if $.IsAdmin }}
+            <td class="actions">
+              <div class="actions-row">
+                <button class="secondary sm" onclick="testSavedMCP('{{ .Namespace }}')">Test</button>
+                <button class="secondary sm" onclick="openMCPModal('{{ .Namespace }}')">Edit</button>
+                <button class="danger sm" onclick="deleteMCP('{{ .Namespace }}')">Delete</button>
+              </div>
+            </td>
+            {{ end }}
+          </tr>
+          {{ end }}
+        </tbody>
+      </table>
+      </div>
+      <p class="table-note"><strong>Tool list</strong> shows whether Waygate's last attempt to load this server's tools worked: <em>down</em> means no answer, <em>misconfigured</em> means a wrong address, token or command, <em>erroring</em> means it answered with an error. Prompts and resources are optional in MCP, so a server without them is fine.</p>
+      {{ else }}
+      <p class="empty">No MCP upstream servers configured.</p>
+      {{ end }}
+    </section>
+{{ end }}
+
+{{ define "tools-panel" }}
+    {{ if .TotalTools }}
+    <section id="tools-panel">
+      <div class="section-head">
+        <h2>MCP Tools</h2>
+        <div class="tool-search">
+          <input type="search" placeholder="Search name or description" aria-label="Search tools" oninput="filterTools('tools-panel', this.value)">
+          <button class="secondary sm" onclick="foldTools('tools-panel', true)">Open all</button>
+          <button class="secondary sm" onclick="foldTools('tools-panel', false)">Fold all</button>
+        </div>
+      </div>
+      <p class="tool-status" role="status" data-all="{{ .ToolSummary }}">{{ .ToolSummary }}</p>
+      {{ range .Namespaces }}{{ if .ToolDetails }}
+      <details class="tool-group">
+        <summary><code>{{ .Namespace }}</code> <span class="tool-count">{{ .ToolCount }}</span> <span class="quiet">{{ .Description }}</span></summary>
+        <ul class="tool-list">
+          {{ range .ToolDetails }}
+          <li class="tool-item"><code>{{ .Name }}</code><div class="tool-text">{{ if .Description }}{{ template "long-text" .Description }}{{ else }}<span class="quiet">no description</span>{{ end }}</div></li>
+          {{ end }}
+        </ul>
+      </details>
+      {{ end }}{{ end }}
+    </section>
+    {{ end }}
+{{ end }}
+
+{{ define "tools-script" }}
+    // --- Tool lists ---
+    // Both the MCP Tools panel and the Virtual Keys table hold .tool-group
+    // folds of .tool-item entries; a search shows only matching entries.
+    function filterTools(panelId, query) {
+      const panel = document.getElementById(panelId);
+      const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+      const searching = words.length > 0;
+      let shown = 0;
+      for (const item of panel.querySelectorAll('.tool-item')) {
+        const text = item.textContent.toLowerCase();
+        const hit = words.every(w => text.includes(w));
+        item.hidden = !hit;
+        if (hit) shown++;
+      }
+      for (const group of panel.querySelectorAll('.tool-group')) {
+        if (searching && group.dataset.wasOpen === undefined) group.dataset.wasOpen = group.open ? '1' : '';
+        const hits = group.querySelectorAll('.tool-item:not([hidden])').length;
+        group.hidden = hits === 0;
+        const count = group.querySelector('.tool-count'), total = group.querySelectorAll('.tool-item').length;
+        count.textContent = searching ? hits + ' of ' + total : total;
+        if (searching) {
+          group.open = hits > 0;
+        } else if (group.dataset.wasOpen !== undefined) {
+          group.open = group.dataset.wasOpen === '1';
+          delete group.dataset.wasOpen;
+        }
+      }
+      // In the keys table, a key with a tool list but no match in it goes too.
+      for (const row of panel.querySelectorAll('tbody tr')) {
+        row.hidden = row.querySelector('.tool-group') !== null && row.querySelector('.tool-group:not([hidden])') === null;
+      }
+      const status = panel.querySelector('.tool-status');
+      if (!searching) status.textContent = status.dataset.all;
+      else status.textContent = shown === 0 ? 'Nothing matches "' + query.trim() + '"' : shown + (shown === 1 ? ' match' : ' matches');
+      if (searching && status.dataset.note) status.textContent += '. ' + status.dataset.note;
+    }
+
+    function foldTools(panelId, open) {
+      for (const group of document.getElementById(panelId).querySelectorAll('.tool-group')) group.open = open;
+    }
+{{ end }}

@@ -84,7 +84,7 @@ func (r *Router) observe(ctx context.Context, provider string, bErr *schemas.Bif
 		if ctx != nil && errors.Is(ctx.Err(), context.Canceled) {
 			return
 		}
-		fn(provider, errors.New(bErr.GetErrorString()))
+		fn(provider, newProviderError(bErr))
 		return
 	}
 	fn(provider, nil)

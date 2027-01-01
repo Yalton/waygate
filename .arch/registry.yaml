@@ -135,8 +135,9 @@ concepts:
     name: "Health"
     summary: |
       Rolling per-upstream success windows for model providers and MCP
-      servers, optional /healthz probes, and deduplicated FIRING/RESOLVED
-      webhooks (generic, ntfy, opmodel).
+      servers, the cause of a failure (down, misconfigured, erroring),
+      optional /healthz probes, and deduplicated FIRING/RESOLVED webhooks
+      (generic, ntfy, opmodel).
     reason: "Health state is fed by both the router and the MCP switchboard, so it cannot belong to either."
     paths: ["internal/health/**"]
   - id: "mcp"
@@ -179,9 +180,9 @@ concepts:
   - id: "ui"
     name: "Ui"
     summary: |
-      Server-rendered control panel at /ui (one embedded HTML template with
-      inline JS) showing roles, providers, MCP namespaces and health, with
-      admin forms that call the admin API.
+      Server-rendered control panel at /ui (embedded HTML templates with
+      inline JS) showing roles, providers, MCP namespaces, their tools and
+      health, with admin forms that call the admin API.
     reason: "Rendering and its embedded template are separate from the JSON API the UI calls."
     paths: ["internal/ui/**"]
   - id: "budget"

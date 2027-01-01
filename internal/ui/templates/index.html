@@ -28,7 +28,7 @@
       color: var(--text);
       line-height: 1.5;
     }
-    .container { max-width: 1180px; margin: 0 auto; }
+    .container { max-width: 1560px; margin: 0 auto; }
     header {
       display: flex;
       flex-wrap: wrap;
@@ -99,6 +99,34 @@
        contrast on its tinted background (WCAG AA). */
     .badge-firing { background: rgba(239, 68, 68, 0.16); color: #f87171; }
     .badge-unknown { background: rgba(148, 163, 184, 0.16); color: #cbd5e1; }
+    .badge-down { background: rgba(239, 68, 68, 0.16); color: #f87171; }
+    .badge-misconfigured { background: rgba(192, 132, 252, 0.16); color: #d8b4fe; }
+    .badge-erroring { background: rgba(245, 158, 11, 0.16); color: var(--warn); }
+    .quiet { color: var(--muted); }
+    .error-text { color: #fecaca; }
+    [hidden] { display: none !important; }
+    summary { cursor: pointer; }
+    summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+    .attention { border: 1px solid var(--border); border-left-width: 4px; border-radius: 10px; background: var(--panel); padding: 10px 16px; margin-bottom: 20px; }
+    .attention.fine { border-left-color: var(--ok); }
+    .attention.trouble { border-left-color: var(--err); }
+    .attention ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+    /* Long addresses and errors break anywhere, so no table grows past its card. */
+    td.wrap { min-width: 180px; overflow-wrap: anywhere; }
+    td.wrap code { box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+    details.long-text { display: inline-block; max-width: 100%; vertical-align: top; }
+    .full-text { white-space: pre-wrap; margin-top: 6px; padding: 8px 10px; border-radius: 6px; background: rgba(15, 23, 42, 0.75); font-size: 0.82rem; max-height: 320px; overflow-y: auto; }
+    .tool-search { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+    .tool-search input { width: 280px; max-width: 100%; }
+    .tool-status { margin: 0 0 8px; color: var(--muted); font-size: 0.84rem; }
+    .tool-group > summary { padding: 8px 4px; overflow-wrap: anywhere; }
+    .keys-table .tool-group > summary { padding: 3px 0; }
+    #tools-panel .tool-group { border-top: 1px solid var(--border); }
+    .tool-count { font-weight: 700; margin: 0 6px; }
+    .tool-list { list-style: none; margin: 0 0 10px; padding: 0 0 0 18px; font-size: 0.88rem; }
+    .tool-item { overflow-wrap: anywhere; }
+    .tool-list .tool-item { display: grid; grid-template-columns: minmax(220px, 340px) minmax(0, 1fr); gap: 4px 16px; align-items: start; padding: 7px 0; border-top: 1px solid rgba(51, 65, 85, 0.5); }
+    .tool-list .tool-item > code { justify-self: start; }
     .empty { color: var(--muted); font-style: italic; margin: 8px 0 0; }
     button, .btn {
       background: var(--accent);
@@ -213,9 +241,18 @@
       .table-wrap .actions-row { gap: 12px; flex-wrap: wrap; }
       .table-wrap td.actions button { min-height: 44px; min-width: 72px; padding: 10px 16px; font-size: 0.86rem; }
       /* A long status error goes on its own full-width line under the badge. */
-      .table-wrap td[data-label="Tool list"] { flex-wrap: wrap; }
-      .table-wrap td[data-label="Tool list"] code { flex: 1 1 100%; }
+      .table-wrap td[data-label="Endpoint"] { flex-wrap: wrap; }
+      .table-wrap td[data-label="Endpoint"] code { flex: 1 1 60%; }
+      .table-wrap td[data-label="Tool list"], .table-wrap td[data-label="Current error"] { flex-wrap: wrap; }
+      .table-wrap td .error-text { flex: 1 1 100%; }
+      .tool-list { padding-left: 0; }
+      .tool-list .tool-item { grid-template-columns: minmax(0, 1fr); }
+      .section-head { flex-wrap: wrap; }
+      .tool-search { justify-content: flex-start; width: 100%; }
+      .tool-search input { width: 100%; min-height: 44px; }
       .section-head button { white-space: nowrap; min-height: 44px; }
+      .keys-table td[data-label="Tools"], .keys-table td[data-label="Source"] { flex-wrap: wrap; }
+      .keys-table .tool-groups { flex: 1 1 100%; }
       .table-wrap td .badge { flex: none; overflow-wrap: normal; }
     }
     .checkbox-row { display: flex; align-items: center; gap: 8px; font-size: 0.86rem; margin-top: 6px; }
@@ -234,8 +271,15 @@
       .keys-table td { white-space: nowrap; }
       .keys-table td.scope-list { white-space: normal; min-width: 150px; max-width: 420px; }
     }
+    .keys-table td { vertical-align: top; }
+    /* The table with the widest rows: its badges and buttons stack rather than
+       push the buttons out of the card. */
+    @media (min-width: 481px) and (max-width: 1500px) {
+      .keys-table td[data-label="Source"] { white-space: normal; min-width: 130px; }
+      .keys-table .actions-row { flex-direction: column; align-items: stretch; }
+    }
     .keys-table td.scope-list code { display: inline-block; margin: 1px 0; max-width: 100%; overflow-wrap: break-word; }
-    .keys-table td.scope-list > div { display: flex; flex-wrap: wrap; gap: 4px; }
+    .keys-table td.scope-list > div:not(.tool-groups) { display: flex; flex-wrap: wrap; gap: 4px; }
     .keys-table td.scope-list .tool-chips { display: flex; flex-wrap: wrap; gap: 4px; }
     .scope-all { color: var(--muted); font-style: italic; }
     .keys-table td.scope-list .limited-tool { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding: 5px 8px; border: 1px solid var(--border); border-left: 3px solid var(--muted); border-radius: 6px; background: rgba(148, 163, 184, 0.06); }
@@ -293,6 +337,8 @@
       {{ end }}
     </section>
     {{ else }}
+    {{ template "attention" . }}
+
     <div class="cards">
       <div class="card">
         <div class="label">Model Roles</div>
@@ -316,53 +362,9 @@
       </div>
     </div>
 
-    <section>
-      <div class="section-head">
-        <h2>MCP Switchboard (/mcp)</h2>
-        {{ if .IsAdmin }}
-        <button onclick="openMCPModal()">+ Add MCP Server</button>
-        {{ end }}
-      </div>
-      {{ if .Namespaces }}
-      <div class="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>Namespace</th>
-            <th>Transport</th>
-            <th>Endpoint</th>
-            <th>Tools</th>
-            <th>Tool list</th>
-            {{ if .IsAdmin }}<th class="actions">Actions</th>{{ end }}
-          </tr>
-        </thead>
-        <tbody>
-          {{ range .Namespaces }}
-          <tr>
-            <td data-label="Namespace"><code>{{ .Namespace }}</code></td>
-            <td data-label="Transport"><code>{{ .Transport }}</code></td>
-            <td data-label="Endpoint"><code>{{ .Endpoint }}</code>{{ if .HasAuthHeader }} <span class="badge badge-unknown">auth ••••••••</span>{{ end }}</td>
-            <td data-label="Tools">{{ .ToolCount }}</td>
-            <td data-label="Tool list">{{ if .Disabled }}<span class="badge badge-unknown">disabled</span>{{ else if .LastError }}<span class="badge badge-firing">load failed</span> <code>{{ .LastError }}</code>{{ else }}<span class="badge badge-healthy">loaded</span>{{ end }}</td>
-            {{ if $.IsAdmin }}
-            <td class="actions">
-              <div class="actions-row">
-                <button class="secondary sm" onclick="testSavedMCP('{{ .Namespace }}')">Test</button>
-                <button class="secondary sm" onclick="openMCPModal('{{ .Namespace }}')">Edit</button>
-                <button class="danger sm" onclick="deleteMCP('{{ .Namespace }}')">Delete</button>
-              </div>
-            </td>
-            {{ end }}
-          </tr>
-          {{ end }}
-        </tbody>
-      </table>
-      </div>
-      <p class="table-note"><strong>Tool list</strong> shows whether Waygate's last attempt to load this server's tools worked. Upstream Health below tracks how all recent calls to it went.</p>
-      {{ else }}
-      <p class="empty">No MCP upstream servers configured.</p>
-      {{ end }}
-    </section>
+    {{ template "mcp-panel" . }}
+
+    {{ template "tools-panel" . }}
 
     {{ template "keys-panel" . }}
 
@@ -389,8 +391,8 @@
           {{ range .Roles }}
           <tr>
             <td data-label="Role"><code>{{ .Name }}</code></td>
-            <td data-label="Primary Target"><code>{{ .Provider }}/{{ .Model }}</code></td>
-            <td data-label="Fallback Policy">{{ .FallbackSummary }}</td>
+            <td data-label="Primary Target" class="wrap"><code>{{ .Provider }}/{{ .Model }}</code></td>
+            <td data-label="Fallback Policy" class="wrap">{{ .FallbackSummary }}</td>
             <td data-label="Description">{{ .Description }}</td>
             {{ if $.IsAdmin }}
             <td class="actions">
@@ -434,7 +436,7 @@
           <tr>
             <td data-label="Provider"><code>{{ .Name }}</code></td>
             <td data-label="Type"><code>{{ .Type }}</code></td>
-            <td data-label="Base URL"><code>{{ if .BaseURL }}{{ .BaseURL }}{{ else }}(default){{ end }}</code></td>
+            <td data-label="Base URL" class="wrap"><code>{{ if .BaseURL }}{{ .BaseURL }}{{ else }}(default){{ end }}</code></td>
             <td data-label="Auth">{{ if .Keyless }}<span class="badge badge-unknown">keyless</span>{{ else if .HasAPIKey }}<code>••••••••</code>{{ else }}<span class="badge badge-degraded">unset</span>{{ end }}</td>
             {{ if $.IsAdmin }}
             <td class="actions">
@@ -454,44 +456,7 @@
       {{ end }}
     </section>
 
-    <section>
-      <div class="section-head">
-        <h2>Upstream Health</h2>
-      </div>
-      {{ if .Health }}
-      <div class="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>Kind</th>
-            <th>Upstream</th>
-            <th>Recent calls</th>
-            <th>Window Failures</th>
-            <th>Consecutive Failures</th>
-            <th>Total Calls</th>
-            <th>Last Error</th>
-          </tr>
-        </thead>
-        <tbody>
-          {{ range .Health }}
-          <tr>
-            <td data-label="Kind"><code>{{ .Kind }}</code></td>
-            <td data-label="Upstream"><code>{{ .Name }}</code></td>
-            <td data-label="Recent calls"><span class="badge badge-{{ .State }}">{{ .State }}</span></td>
-            <td data-label="Window Failures">{{ .WindowFailures }} / {{ .WindowTotal }}</td>
-            <td data-label="Consecutive Failures">{{ .ConsecutiveFailures }}</td>
-            <td data-label="Total Calls">{{ .TotalCalls }}</td>
-            <td data-label="Last Error">{{ if .LastError }}<code>{{ .LastError }}</code>{{ else }}—{{ end }}</td>
-          </tr>
-          {{ end }}
-        </tbody>
-      </table>
-      </div>
-      <p class="table-note"><strong>Recent calls</strong> covers Waygate's latest calls to each upstream, tool-list loads included: <em>degraded</em> means some failed, <em>firing</em> means enough failed in a row to raise an alert, <em>unknown</em> means no calls yet. The MCP Switchboard's Tool list column shows only whether the last tool-list load worked.</p>
-      {{ else }}
-      <p class="empty">No upstream health records yet.</p>
-      {{ end }}
-    </section>
+    {{ template "health-panel" . }}
     {{ end }}
   </div>
 
@@ -525,6 +490,7 @@
         <div class="field">
           <label>Timeout (seconds)</label>
           <input id="mcp-timeout" type="number" value="30">
+          <div class="field-hint">Longer than the longest wait its tools offer.</div>
         </div>
       </div>
       <div class="field" id="mcp-headers-field">
@@ -881,6 +847,8 @@
       }
     }
 
+    {{ template "tools-script" . }}
+
     {{ template "keys-script" . }}
 
     // --- Roles ---
@@ -900,7 +868,7 @@
     async function saveRole() {
       const name = document.getElementById('role-name').value.trim();
       if (!name) return showToast('Role name is required', true);
-      const payload = {
+      const fields = {
         provider: document.getElementById('role-provider').value,
         model: document.getElementById('role-model').value.trim(),
         allow_fallback: document.getElementById('role-fallback').checked,
@@ -909,13 +877,18 @@
       const rawParams = document.getElementById('role-params').value.trim();
       if (rawParams) {
         try {
-          payload.params = JSON.parse(rawParams);
+          fields.params = JSON.parse(rawParams);
         } catch (err) {
           return showToast('Invalid Params JSON: ' + err.message, true);
         }
       }
       try {
-        await api('PUT', '/api/v1/admin/roles/' + encodeURIComponent(name), payload);
+        const path = '/api/v1/admin/roles/' + encodeURIComponent(name);
+        // A save replaces the whole role, so keep the settings this form does
+        // not show (fallbacks, param_map, param_overrides, token limits).
+        const saved = document.getElementById('role-name').disabled ? (await api('GET', path)).role : {};
+        delete saved.params;
+        await api('PUT', path, Object.assign(saved, fields));
         location.reload();
       } catch (err) {
         showToast('Save failed: ' + err.message, true);

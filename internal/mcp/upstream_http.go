@@ -29,10 +29,13 @@ type HTTPUpstream struct {
 	transport *http.Transport
 
 	nextID atomic.Int64
+	// caps is read without mu, which is held during a slow initialize.
+	caps atomic.Pointer[Capabilities]
 
 	mu             sync.Mutex
 	sessionID      string
 	inited         bool
+	capsAt         time.Time
 	onToolsChanged func()
 }
 
@@ -117,6 +120,32 @@ func (u *HTTPUpstream) Call(ctx context.Context, method string, params json.RawM
 	return res, err
 }
 
+// capabilityTTL is how long a sessionless upstream's declared capabilities are
+// trusted. Such a server gives no sign when it restarts with new features; one
+// with sessions answers 404 and is initialized again.
+const capabilityTTL = 10 * time.Minute
+
+// Capabilities initializes the upstream if needed and returns what it declared.
+func (u *HTTPUpstream) Capabilities(ctx context.Context) (Capabilities, error) {
+	u.mu.Lock()
+	if u.inited && u.sessionID == "" && time.Since(u.capsAt) > capabilityTTL {
+		u.inited = false
+	}
+	u.mu.Unlock()
+	if err := u.ensureInitialized(ctx); err != nil {
+		return Capabilities{}, err
+	}
+	return u.KnownCapabilities(), nil
+}
+
+// KnownCapabilities returns the last declared capabilities without any I/O.
+func (u *HTTPUpstream) KnownCapabilities() Capabilities {
+	if caps := u.caps.Load(); caps != nil {
+		return *caps
+	}
+	return Capabilities{}
+}
+
 func (u *HTTPUpstream) resetSession() {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -147,9 +176,13 @@ func (u *HTTPUpstream) ensureInitialized(ctx context.Context) error {
 		return nil
 	}
 
-	if _, _, err := u.sendRPCLocked(ctx, "initialize", initParams, true); err != nil {
+	res, _, err := u.sendRPCLocked(ctx, "initialize", initParams, true)
+	if err != nil {
 		return fmt.Errorf("mcp upstream %q initialize: %w", u.namespace, err)
 	}
+	caps := parseCapabilities(res)
+	u.caps.Store(&caps)
+	u.capsAt = time.Now()
 	// Best-effort notifications/initialized (some servers return 202/204).
 	_, _, _ = u.sendRPCLocked(ctx, "notifications/initialized", json.RawMessage(`{}`), false)
 	u.inited = true
@@ -222,7 +255,7 @@ func (u *HTTPUpstream) doHTTP(ctx context.Context, sid, method string, params js
 	}
 	if resp.StatusCode >= 400 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return nil, resp.StatusCode, fmt.Errorf("mcp upstream %q http %d: %s", u.namespace, resp.StatusCode, strings.TrimSpace(string(body)))
+		return nil, resp.StatusCode, &httpStatusError{namespace: u.namespace, status: resp.StatusCode, body: strings.TrimSpace(string(body))}
 	}
 	if !expectResponse {
 		_, _ = io.Copy(io.Discard, resp.Body)
@@ -252,7 +285,7 @@ func (u *HTTPUpstream) doHTTP(ctx context.Context, sid, method string, params js
 	}
 
 	if rpcResp.Error != nil {
-		return nil, resp.StatusCode, fmt.Errorf("mcp upstream %q rpc error %d: %s", u.namespace, rpcResp.Error.Code, rpcResp.Error.Message)
+		return nil, resp.StatusCode, &rpcError{source: fmt.Sprintf("mcp upstream %q", u.namespace), code: rpcResp.Error.Code, message: rpcResp.Error.Message}
 	}
 	return rpcResp.Result, resp.StatusCode, nil
 }

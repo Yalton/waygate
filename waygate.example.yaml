@@ -86,6 +86,14 @@ roles:
       temperature: 0.2
       chat_template_kwargs:
         enable_thinking: false
+    # Clients may send reasoning_effort of their own accord (OpenCode sends
+    # "low" to its small model). Some chat templates refuse an effort together
+    # with enable_thinking: false ("Conflicting thinking settings"), so a role
+    # that turns thinking off translates every effort to the value its server
+    # takes for "no reasoning".
+    param_map:
+      reasoning_effort:
+        {none: "off", minimal: "off", low: "off", medium: "off", high: "off", xhigh: "off", max: "off"}
 
   local-deep:
     provider: local-llm
@@ -140,6 +148,8 @@ mcp:
       description: "Example Streamable HTTP MCP server"
       headers:
         Authorization: "Bearer ${DOCS_MCP_TOKEN:-}"
+      # Longer than the longest wait the server's tools offer: Waygate ends the
+      # call when this runs out, and it counts as an upstream failure.
       timeout_seconds: 30
     # Example managed stdio MCP subprocess (disabled by default)
     # local-tools:

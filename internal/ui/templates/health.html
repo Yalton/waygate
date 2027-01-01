@@ -1,0 +1,53 @@
+{{/* Upstream health: the one-line summary on top and the detail table. Included by index.html. */}}
+
+{{ define "attention" }}
+    {{ if .Problems }}
+    <div class="attention trouble" role="status">
+      <strong>{{ len .Problems }} {{ if eq (len .Problems) 1 }}upstream needs{{ else }}upstreams need{{ end }} attention</strong>
+      <ul>{{ range .Problems }}<li><span class="badge badge-{{ .Cause }}">{{ .Cause }}</span> <code>{{ .Name }}</code> <span class="quiet">{{ .What }}</span></li>{{ end }}</ul>
+    </div>
+    {{ else if .Health }}
+    <div class="attention fine" role="status"><strong>No upstream is failing now</strong></div>
+    {{ end }}
+{{ end }}
+
+{{ define "health-panel" }}
+    <section>
+      <div class="section-head">
+        <h2>Upstream Health</h2>
+      </div>
+      {{ if .Health }}
+      <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Kind</th>
+            <th>Upstream</th>
+            <th>Recent calls</th>
+            <th>Failed, last 15 min</th>
+            <th>Failed since start</th>
+            <th>Last failure</th>
+            <th>Current error</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{ range .Health }}
+          <tr>
+            <td data-label="Kind"><code>{{ .Kind }}</code></td>
+            <td data-label="Upstream"><code>{{ .Name }}</code></td>
+            <td data-label="Recent calls"><span class="badge badge-{{ .State }}">{{ .State }}</span></td>
+            <td data-label="Last 15 min">{{ if .RecentTotal }}{{ .RecentFailures }} of {{ .RecentTotal }}{{ else }}<span class="quiet">no calls</span>{{ end }}</td>
+            <td data-label="Since start">{{ .TotalFailures }} of {{ .TotalCalls }}</td>
+            <td data-label="Last failure">{{ if .LastFailureAt.IsZero }}<span class="quiet">none</span>{{ else }}{{ ago .LastFailureAt }}{{ end }}</td>
+            <td data-label="Current error" class="wrap">{{ if .Cause }}<span class="badge badge-{{ .Cause }}">{{ .Cause }}</span> {{ end }}{{ if .LastError }}<span class="error-text">{{ template "long-text" .LastError }}</span>{{ else }}<span class="quiet">none</span>{{ end }}</td>
+          </tr>
+          {{ end }}
+        </tbody>
+      </table>
+      </div>
+      <p class="table-note"><strong>Recent calls</strong> is about now: <em>degraded</em> means some of the latest calls failed, <em>firing</em> means enough failed in a row to raise an alert, <em>unknown</em> means nothing recent to judge by. Older failures count only under Failed since start. The MCP Switchboard's Tool list column shows only whether the last tool-list load worked.</p>
+      {{ else }}
+      <p class="empty">No upstream health records yet.</p>
+      {{ end }}
+    </section>
+{{ end }}

@@ -29,6 +29,7 @@ type StdioUpstream struct {
 	writeMu        sync.Mutex
 	started        bool
 	closed         bool
+	caps           Capabilities
 	onToolsChanged func()
 
 	pendingMu sync.Mutex
@@ -123,15 +124,34 @@ func (u *StdioUpstream) ensureStarted(ctx context.Context) error {
 			"version": "0.1.0",
 		},
 	})
-	if _, err := u.callRaw(ctx, "initialize", initParams); err != nil {
+	res, err := u.callRaw(ctx, "initialize", initParams)
+	if err != nil {
 		return fmt.Errorf("mcp stdio %q initialize: %w", u.namespace, err)
 	}
+	u.startMu.Lock()
+	u.caps = parseCapabilities(res)
+	u.startMu.Unlock()
 	_ = u.writeLine(map[string]any{
 		"jsonrpc": "2.0",
 		"method":  "notifications/initialized",
 		"params":  map[string]any{},
 	})
 	return nil
+}
+
+// Capabilities starts the subprocess if needed and returns what it declared.
+func (u *StdioUpstream) Capabilities(ctx context.Context) (Capabilities, error) {
+	if err := u.ensureStarted(ctx); err != nil {
+		return Capabilities{}, err
+	}
+	return u.KnownCapabilities(), nil
+}
+
+// KnownCapabilities returns the last declared capabilities without any I/O.
+func (u *StdioUpstream) KnownCapabilities() Capabilities {
+	u.startMu.Lock()
+	defer u.startMu.Unlock()
+	return u.caps
 }
 
 func (u *StdioUpstream) readLoop(stdout io.Reader) {
@@ -195,7 +215,7 @@ func (u *StdioUpstream) failAllPending(err error) {
 	for id, ch := range u.pending {
 		ch <- JSONRPCResponse{
 			JSONRPC: "2.0",
-			Error:   &JSONRPCError{Code: -32000, Message: err.Error()},
+			Error:   &JSONRPCError{Code: -32000, Message: err.Error(), local: true},
 		}
 		delete(u.pending, id)
 	}
@@ -256,7 +276,8 @@ func (u *StdioUpstream) callRaw(ctx context.Context, method string, params json.
 	select {
 	case resp := <-ch:
 		if resp.Error != nil {
-			return nil, fmt.Errorf("mcp stdio %q rpc error %d: %s", u.namespace, resp.Error.Code, resp.Error.Message)
+			rpcErr := &rpcError{source: fmt.Sprintf("mcp stdio %q", u.namespace), code: resp.Error.Code, message: resp.Error.Message, local: resp.Error.local}
+			return nil, rpcErr
 		}
 		return resp.Result, nil
 	case <-callCtx.Done():
