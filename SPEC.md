@@ -54,6 +54,8 @@ Every route the server registers, written exactly as it appears in `internal/ser
 | `POST /v1/chat/completions` | client key | OpenAI chat completions; `model` names a role |
 | `POST /v1/messages` | client key | Anthropic messages; `model` names a role |
 | `POST /v1/embeddings` | client key | OpenAI embeddings; `model` names a role |
+| `GET /v1/budget/receipts` | client key | Budget receipts for the calling virtual key |
+| `GET /v1/budget/receipts/{id}` | client key | One budget receipt, only when owned by the calling virtual key |
 
 On shutdown (SIGTERM) Waygate gives in-flight calls 10 s, then cancels them and exits within 15 s. A cut stream ends with an error event of type `server_shutdown` (OpenAI) or an `api_error` event (Anthropic) instead of a normal end; a cut non-streaming call gets 503 with the same error type. In-flight `/mcp` tool calls are cancelled at the same point. Clients should retry.
 
@@ -91,3 +93,16 @@ On shutdown (SIGTERM) Waygate gives in-flight calls 10 s, then cancels them and 
 | `GET /api/v1/admin/keys/{name}` | Read one virtual key (no secret) |
 | `PUT /api/v1/admin/keys/{name}` | Change only `allowed_namespaces`, `allowed_tools` and/or `allowed_tool_args` (replaced whole; `{}` clears it) of a key; omitted fields keep their value. An empty list is refused (it would mean "allow all"; send `["*"]`), and a newly added namespace must be a configured MCP server |
 | `DELETE /api/v1/admin/keys/{name}/override` | Drop the key's runtime scope change; the scope it was defined or created with applies again |
+| `GET /api/v1/admin/budget/scopes` | List budget scope summaries (cap, held, reserved, settled, remaining, blocked reason) |
+| `GET /api/v1/admin/budget/scopes/{scope}` | Read one budget scope summary |
+| `PUT /api/v1/admin/budget/scopes/{scope}` | Create or replace a budget scope; validates, persists to the state file and reloads |
+| `DELETE /api/v1/admin/budget/scopes/{scope}` | Remove a budget scope (tombstones a `waygate.yaml` scope) |
+| `GET /api/v1/admin/budget/entries` | List budget ledger entries/receipts; query `scope`, `status`, `limit` |
+| `GET /api/v1/admin/budget/entries/{id}` | Read one ledger entry/receipt |
+| `POST /api/v1/admin/budget/entries/{id}/resolve` | Resolve a held or over-reserved entry with authoritative `settled_usd` and/or usage tokens, optional provider/billing ids and note |
+| `GET /api/v1/admin/budget/holds` | List outstanding reservations and ambiguous held entries; query `scope` |
+| `GET /api/v1/admin/budget/denials` | List durable denial audit records; query `scope`, `limit` |
+
+### Budget admission and cost ledger
+
+A budget scope matches a virtual key name and role (`budget.scopes.<name>` with `keys`, `roles`, `cap_usd`, `max_input_tokens`, `max_output_tokens`, `image_tokens`, `max_attempts` and `prices`). Before every budgeted provider forward, Waygate atomically reserves worst-case cost (request bytes + per-image tokens, bounded output tokens times `n`, times retry attempts) in a durable JSON ledger (atomic write + fsync, mode 0600), denying unaffordable requests with HTTP 402 `budget_error` before any provider call and recording a denial audit entry. Settled responses count uncached input, cached input, cache write and output tokens once each from provider usage; over-reservation preserves actual cost and flags/blocks until resolved. Missing usage, lost replies, disconnects, upstream errors, route drift/fallback or restart recovery retain the full reservation as `held` and block new admissions in that scope until authoritative resolution. Every admitted request carries `X-Waygate-Budget-Receipt-Id` and can be fetched by its virtual key at `/v1/budget/receipts/{id}`. Roles in a budget scope with fallback targets are refused admission.

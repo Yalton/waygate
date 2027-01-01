@@ -84,6 +84,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /v1/chat/completions", s.handleChatCompletions)
 	s.mux.HandleFunc("POST /v1/messages", s.handleMessages)
 	s.mux.HandleFunc("POST /v1/embeddings", s.handleEmbeddings)
+	s.mux.HandleFunc("GET /v1/budget/receipts", s.handleBudgetReceipts)
+	s.mux.HandleFunc("GET /v1/budget/receipts/{id}", s.handleBudgetReceipt)
 	s.mux.HandleFunc("POST /mcp", s.handleMCP)
 	s.mux.HandleFunc("DELETE /mcp", s.handleMCPDelete)
 	s.mux.HandleFunc("GET /api/v1/catalog", s.handleCatalog)
@@ -187,28 +189,31 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		writeOpenAIError(w, http.StatusForbidden, "permission_error", fmt.Sprintf("virtual key %q is not allowed to use role %q", vk.Name, model))
 		return
 	}
+	ctx, sink := withBudgetRequest(r, vk)
 
 	if stream {
-		ch, bErr, err := s.router.ChatCompletionStream(r.Context(), body, r.Header)
+		ch, bErr, err := s.router.ChatCompletionStream(ctx, body, r.Header)
+		applyBudgetHeaders(w, sink, s.router.Budget())
 		if err != nil {
 			writeRouterErr(w, err, false)
 			return
 		}
 		if bErr != nil {
-			writeBifrostErr(r.Context(), w, bErr, false)
+			writeBifrostErr(ctx, w, bErr, false)
 			return
 		}
-		streamOpenAIChat(r.Context(), w, ch)
+		streamOpenAIChat(ctx, w, ch)
 		return
 	}
 
-	resp, bErr, err := s.router.ChatCompletion(r.Context(), body, r.Header)
+	resp, bErr, err := s.router.ChatCompletion(ctx, body, r.Header)
+	applyBudgetHeaders(w, sink, s.router.Budget())
 	if err != nil {
 		writeRouterErr(w, err, false)
 		return
 	}
 	if bErr != nil {
-		writeBifrostErr(r.Context(), w, bErr, false)
+		writeBifrostErr(ctx, w, bErr, false)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -235,28 +240,31 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 		writeAnthropicError(w, http.StatusForbidden, "permission_error", fmt.Sprintf("virtual key %q is not allowed to use role %q", vk.Name, model))
 		return
 	}
+	ctx, sink := withBudgetRequest(r, vk)
 
 	if stream {
-		ch, bErr, err := s.router.MessagesStream(r.Context(), body, r.Header)
+		ch, bErr, err := s.router.MessagesStream(ctx, body, r.Header)
+		applyBudgetHeaders(w, sink, s.router.Budget())
 		if err != nil {
 			writeRouterErr(w, err, true)
 			return
 		}
 		if bErr != nil {
-			writeBifrostErr(r.Context(), w, bErr, true)
+			writeBifrostErr(ctx, w, bErr, true)
 			return
 		}
-		streamAnthropicMessages(r.Context(), w, ch)
+		streamAnthropicMessages(ctx, w, ch)
 		return
 	}
 
-	resp, bErr, err := s.router.Messages(r.Context(), body, r.Header)
+	resp, bErr, err := s.router.Messages(ctx, body, r.Header)
+	applyBudgetHeaders(w, sink, s.router.Budget())
 	if err != nil {
 		writeRouterErr(w, err, true)
 		return
 	}
 	if bErr != nil {
-		writeBifrostErr(r.Context(), w, bErr, true)
+		writeBifrostErr(ctx, w, bErr, true)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -284,13 +292,15 @@ func (s *Server) handleEmbeddings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp, bErr, err := s.router.Embeddings(r.Context(), body, r.Header)
+	ctx, sink := withBudgetRequest(r, vk)
+	resp, bErr, err := s.router.Embeddings(ctx, body, r.Header)
+	applyBudgetHeaders(w, sink, s.router.Budget())
 	if err != nil {
 		writeRouterErr(w, err, false)
 		return
 	}
 	if bErr != nil {
-		writeBifrostErr(r.Context(), w, bErr, false)
+		writeBifrostErr(ctx, w, bErr, false)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -500,6 +510,10 @@ func peekModelAndStream(body []byte) (string, bool, error) {
 }
 
 func writeRouterErr(w http.ResponseWriter, err error, isAnthropic bool) {
+	if d, ok := router.IsBudgetDenial(err); ok {
+		writeBudgetDenial(w, d, isAnthropic)
+		return
+	}
 	status := http.StatusBadRequest
 	errType := "invalid_request_error"
 	if errors.Is(err, router.ErrUnknownRole) {

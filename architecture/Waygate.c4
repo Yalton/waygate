@@ -39,8 +39,15 @@ model {
       summary 'Server-rendered control panel at /ui (one embedded HTML template with inline JS) showing roles, providers, MCP namespaces and health, with admin forms that call the admin API.'
       description 'Server-rendered control panel at /ui (one embedded HTML template with inline JS) showing roles, providers, MCP namespaces and health, with admin forms that call the admin API.'
     }
+    budget = component 'Budget' {
+      summary 'Durable per-scope per-request budget admission and cost ledger: matches virtual keys and roles, …'
+      description 'Durable per-scope per-request budget admission and cost ledger: matches virtual keys and roles, reserves conservative worst-case input (including image/vision/tool prompt tokens) plus bounded output and retry attempts before every provider forward, settles actual cached/uncached/write/output usage once each, holds ambiguous or lost-reply reservations until authoritative resolution, audits denials, and emits verifiable receipts.'
+    }
   }
 
+  Waygate.budget -[uses]-> Waygate.config {
+    description 'imports (4)'
+  }
   Waygate.cli -[uses]-> Waygate.config {
     description 'imports (2)'
   }
@@ -50,11 +57,17 @@ model {
   Waygate.mcp -[uses]-> Waygate.config {
     description 'imports (6)'
   }
+  Waygate.router -[uses]-> Waygate.budget {
+    description 'imports (2)'
+  }
   Waygate.router -[uses]-> Waygate.config {
+    description 'imports (2)'
+  }
+  Waygate.server -[uses]-> Waygate.budget {
     description 'imports (1)'
   }
   Waygate.server -[uses]-> Waygate.config {
-    description 'imports (3)'
+    description 'imports (4)'
   }
   Waygate.server -[uses]-> Waygate.health {
     description 'imports (1)'
@@ -63,7 +76,7 @@ model {
     description 'imports (2)'
   }
   Waygate.server -[uses]-> Waygate.router {
-    description 'imports (3)'
+    description 'imports (4)'
   }
   Waygate.server -[uses]-> Waygate.state {
     description 'imports (2)'
@@ -72,7 +85,7 @@ model {
     description 'imports (1)'
   }
   Waygate.state -[uses]-> Waygate.config {
-    description 'imports (5)'
+    description 'imports (6)'
   }
   Waygate.ui -[uses]-> Waygate.config {
     description 'imports (1)'
@@ -81,6 +94,9 @@ model {
     description 'imports (1)'
   }
   Waygate.ui -[uses]-> Waygate.mcp {
+    description 'imports (1)'
+  }
+  Waygate.waygate -[uses]-> Waygate.budget {
     description 'imports (1)'
   }
   Waygate.waygate -[uses]-> Waygate.cli {
@@ -108,37 +124,23 @@ model {
 
 views {
   view index {
-    title 'Waygate — L4 Components (1/5)'
-    description 'Config, Mcp, Server, State, Waygate and their direct dependencies'
-    include Waygate.config, Waygate.mcp, Waygate.server, Waygate.state, Waygate.waygate
+    title 'Waygate — L4 Components (1/3)'
+    description 'Config, Mcp, Server, State, Router, Budget and their direct dependencies'
+    include Waygate.config, Waygate.mcp, Waygate.server, Waygate.state, Waygate.router, Waygate.budget, Waygate.health
     autoLayout TopBottom
   }
 
   view slice_2 {
-    title 'Waygate — L4 Components (2/5)'
-    description 'Health, Ui and their direct dependencies'
-    include Waygate.health, Waygate.ui, Waygate.config, Waygate.server
+    title 'Waygate — L4 Components (2/3)'
+    description 'Waygate, Cli, Health, Ui and their direct dependencies'
+    include Waygate.waygate, Waygate.cli, Waygate.health, Waygate.ui, Waygate.config, Waygate.mcp, Waygate.router
     autoLayout TopBottom
   }
 
   view slice_3 {
-    title 'Waygate — L4 Components (3/5)'
-    description 'Router and their direct dependencies'
-    include Waygate.router, Waygate.server, Waygate.waygate
-    autoLayout TopBottom
-  }
-
-  view slice_4 {
-    title 'Waygate — L4 Components (4/5)'
-    description 'Cli and their direct dependencies'
-    include Waygate.cli, Waygate.config, Waygate.waygate
-    autoLayout TopBottom
-  }
-
-  view slice_5 {
-    title 'Waygate — L4 Components (5/5)'
+    title 'Waygate — L4 Components (3/3)'
     description 'Import links not drawn on the other views'
-    include Waygate.router, Waygate.config, Waygate.ui, Waygate.mcp, Waygate.waygate, Waygate.health
+    include Waygate.server, Waygate.ui, Waygate.waygate, Waygate.budget, Waygate.state
     autoLayout TopBottom
   }
 }

@@ -74,6 +74,11 @@ type callLog struct {
 	// fallback is set when Bifrost reports that a fallback target, not the
 	// role's primary, served the call; provider and model then name it.
 	fallback bool
+	// routed is set once Bifrost reports actual routing evidence (provider and
+	// model) for the call.
+	routed bool
+	// responseID is the provider response id seen on the stream.
+	responseID string
 	// finished is set once a chunk carried a finish_reason: the model
 	// completed its answer.
 	finished bool
@@ -102,6 +107,7 @@ func (l *callLog) route(ri schemas.RoutingInfo) {
 		l.model = ri.Model
 	}
 	l.fallback = ri.IsFallback
+	l.routed = ri.Model != ""
 }
 
 // served records the routing of a non-streaming response.
@@ -130,6 +136,9 @@ func (l *callLog) chunk(clientCtx, callCtx context.Context, c *schemas.BifrostSt
 	}
 	if c.BifrostChatResponse != nil {
 		l.route(c.BifrostChatResponse.ExtraFields.RoutingInfo)
+		if c.BifrostChatResponse.ID != "" {
+			l.responseID = c.BifrostChatResponse.ID
+		}
 		for _, ch := range c.BifrostChatResponse.Choices {
 			if ch.FinishReason != nil && *ch.FinishReason != "" {
 				l.finished = true
@@ -215,6 +224,51 @@ func (l *callLog) finishStream(clientCtx, callCtx context.Context) {
 		return
 	}
 	l.finish(clientCtx, callCtx, nil, nil)
+}
+
+type streamOutcome struct {
+	end         string
+	usage       *schemas.BifrostLLMUsage
+	billedUsage *schemas.BifrostLLMUsage
+	routing     schemas.RoutingInfo
+	responseID  string
+}
+
+// settlement returns the stream's final outcome for budget accounting. A
+// stream that received a finish_reason with no error is done; any other ending
+// (client cancel, shutdown, deadline, upstream error, missing finish) is
+// ambiguous and keeps its reservation held.
+func (l *callLog) settlement(clientCtx, callCtx context.Context, streamErr *schemas.BifrostError) streamOutcome {
+	if l == nil {
+		return streamOutcome{end: EndUpstreamError}
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := streamOutcome{
+		usage:      l.usage,
+		responseID: l.responseID,
+	}
+	var end string
+	if streamErr == nil && l.finished {
+		end = EndDone
+	} else {
+		end = l.errEnd
+		if end == "" {
+			end = endReason(clientCtx, callCtx, streamErr)
+		}
+	}
+	out.end = end
+	if l.routed {
+		out.routing = schemas.RoutingInfo{
+			Provider:   schemas.ModelProvider(l.provider),
+			Model:      l.model,
+			IsFallback: l.fallback,
+		}
+	}
+	if streamErr != nil && streamErr.ExtraFields.BilledUsage != nil {
+		out.billedUsage = streamErr.ExtraFields.BilledUsage
+	}
+	return out
 }
 
 // endReason classifies how a model call ended. A cancelled client context

@@ -184,6 +184,18 @@ concepts:
       admin forms that call the admin API.
     reason: "Rendering and its embedded template are separate from the JSON API the UI calls."
     paths: ["internal/ui/**"]
+  - id: "budget"
+    name: "Budget"
+    summary: |
+      Durable per-scope per-request budget admission and cost ledger: matches
+      virtual keys and roles, reserves conservative worst-case input (including
+      image/vision/tool prompt tokens) plus bounded output and retry attempts
+      before every provider forward, settles actual cached/uncached/write/output
+      usage once each, holds ambiguous or lost-reply reservations until
+      authoritative resolution, audits denials, and emits verifiable receipts.
+    reason: "Budget admission and durable cost accounting span the router and admin API but are independent of Bifrost and HTTP transport, so they need their own package and persistent ledger."
+    paths: ["internal/budget/**"]
+    env: [WAYGATE_BUDGET_LEDGER_FILE]
 boundaries: []
 
 # Feature flags; each names its owning concept and an expiry date.

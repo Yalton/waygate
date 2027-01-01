@@ -71,6 +71,7 @@ func diffConfigs(seed, merged *config.Config) []string {
 	out = append(out, diffMap("providers", seed.Providers, merged.Providers)...)
 	out = append(out, diffMap("roles", seed.Roles, merged.Roles)...)
 	out = append(out, diffMap("mcp.servers", seed.MCP.Servers, merged.MCP.Servers)...)
+	out = append(out, diffMap("budget.scopes", seed.Budget.Scopes, merged.Budget.Scopes)...)
 	out = append(out, diffMap("auth.virtual_keys", keysByName(seed), keysByName(merged))...)
 	sort.Strings(out)
 	return out
