@@ -36,6 +36,37 @@ func TestBudgetLedgerMissingAfterInitializationRefusesStartup(t *testing.T) {
 	}
 }
 
+func TestBudgetLedgerInvalidExistingRefusesStartupWithoutRewrite(t *testing.T) {
+	for name, content := range map[string]string{
+		"blank":  "  \n",
+		"empty":  "{}",
+		"null":   "null",
+		"trunc":  "{",
+		"future": `{"version":2,"entries":{}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "state.json.budget.json")
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := budget.Open(path); err == nil || !strings.Contains(err.Error(), "budget ledger") {
+				t.Fatalf("Open invalid ledger err=%v, want clear budget ledger refusal", err)
+			}
+			after, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(after) != content {
+				t.Fatalf("ledger bytes changed on refusal: got %q, want %q", after, content)
+			}
+			if _, err := os.Stat(path + ".initialized"); !os.IsNotExist(err) {
+				t.Fatalf("marker created on refusal: err=%v", err)
+			}
+		})
+	}
+}
+
 func TestBudgetLedgerStatusMessageReportsExistingLedger(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json.budget.json")
 	seed := `{"version":1,"entries":{"bgt-test":{"id":"bgt-test"}}}` + "\n"

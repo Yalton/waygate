@@ -198,7 +198,7 @@ func runServe(args []string) error {
 
 	ledger, err := budget.Open(cfg.Budget.LedgerFile)
 	if err != nil {
-		return err
+		return fmt.Errorf("budget ledger startup refused: %w", err)
 	}
 	if cfg.Budget.LedgerFile != "" {
 		log.Print(budgetLedgerStatusMessage(cfg.Budget.LedgerFile, len(cfg.Budget.Scopes), ledger))
