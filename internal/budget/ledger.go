@@ -23,12 +23,45 @@ type LedgerState struct {
 	Denials []Denial          `json:"denials,omitempty"`
 }
 
+// ErrLedgerMissing reports that a budget ledger file disappeared after it had
+// been initialized. Startup must fail closed rather than serve paid traffic
+// against an empty ledger.
+var ErrLedgerMissing = errors.New("budget ledger missing after initialization")
+
 // Ledger is Waygate's durable per-scope budget admission and cost ledger.
 type Ledger struct {
-	mu    sync.Mutex
-	path  string
-	state LedgerState
-	now   func() time.Time
+	mu                sync.Mutex
+	path              string
+	state             LedgerState
+	now               func() time.Time
+	fileExisted       bool
+	unexpectedMissing bool
+	// persistErr latches the first durable write failure so admissions and
+	// ledger mutations fail closed until the process is restarted.
+	persistErr error
+}
+
+// syncParentDir makes the rename of a temp file durable. It is a package
+// variable so tests can observe calls and inject failures.
+var syncParentDir = syncDir
+
+// renameFile is a test seam for failures before the new file replaces the old.
+var renameFile = os.Rename
+
+func syncDir(dir string) error {
+	f, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+func initializedMarkerPath(path string) string {
+	return path + ".initialized"
 }
 
 // Open loads the ledger from path, or creates an empty ledger when path is
@@ -50,11 +83,30 @@ func Open(path string) (*Ledger, error) {
 	data, err := os.ReadFile(l.path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			marker := initializedMarkerPath(l.path)
+			if _, statErr := os.Stat(marker); statErr == nil {
+				l.unexpectedMissing = true
+				return nil, fmt.Errorf("%w: %q is gone but initialization marker %q exists; refusing to start with an empty ledger — restore the ledger from backup, or delete both the ledger and marker if intentionally resetting history", ErrLedgerMissing, l.path, marker)
+			} else if !errors.Is(statErr, os.ErrNotExist) {
+				return nil, fmt.Errorf("stat budget ledger marker %q: %w", marker, statErr)
+			}
+			// Create an empty durable ledger and marker on first run so a
+			// later missing file can be told apart from a fresh start.
+			if err := l.persistLocked(); err != nil {
+				return nil, err
+			}
+			if err := l.ensureInitializedMarker(); err != nil {
+				return nil, err
+			}
 			return l, nil
 		}
 		return nil, fmt.Errorf("read budget ledger %q: %w", l.path, err)
 	}
+	l.fileExisted = true
 	if len(strings.TrimSpace(string(data))) == 0 {
+		if err := l.ensureInitializedMarker(); err != nil {
+			return nil, err
+		}
 		return l, nil
 	}
 	if err := json.Unmarshal(data, &l.state); err != nil {
@@ -72,7 +124,33 @@ func Open(path string) (*Ledger, error) {
 			return nil, err
 		}
 	}
+	if err := l.ensureInitializedMarker(); err != nil {
+		return nil, err
+	}
 	return l, nil
+}
+
+// FileExisted reports whether the ledger file was present when Open was called.
+func (l *Ledger) FileExisted() bool {
+	return l != nil && l.fileExisted
+}
+
+// UnexpectedMissing reports whether Open found the ledger file missing even
+// though an earlier run had initialized it. The caller should alert the
+// operator that budget history may have been lost.
+func (l *Ledger) UnexpectedMissing() bool {
+	return l != nil && l.unexpectedMissing
+}
+
+func (l *Ledger) ensureInitializedMarker() error {
+	marker := initializedMarkerPath(l.path)
+	if _, err := os.Stat(marker); err == nil {
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("stat budget ledger marker %q: %w", marker, err)
+	}
+	data := []byte(fmt.Sprintf("waygate budget ledger initialized (version=%d)\n", ledgerVersion))
+	return writeAtomicFile(marker, ".waygate-budget-marker-*.tmp", "budget ledger marker", data)
 }
 
 // recoverRestartLocked turns any reservation left in-flight by a previous
@@ -107,22 +185,36 @@ func (l *Ledger) Path() string {
 }
 
 func (l *Ledger) persistLocked() error {
+	err := l.persistLockedOnce()
+	if err != nil && l.persistErr == nil {
+		l.persistErr = err
+	}
+	return err
+}
+
+func (l *Ledger) persistLockedOnce() error {
 	if l.path == "" {
 		return nil
 	}
 	l.state.Version = ledgerVersion
-	dir := filepath.Dir(l.path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("create budget ledger dir %q: %w", dir, err)
-	}
 	data, err := json.MarshalIndent(l.state, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshal budget ledger: %w", err)
 	}
 	data = append(data, '\n')
-	tmp, err := os.CreateTemp(dir, ".waygate-budget-*.tmp")
+	return writeAtomicFile(l.path, ".waygate-budget-*.tmp", "budget ledger", data)
+}
+
+// writeAtomicFile writes data to path via a synced temp file and rename, then
+// syncs the parent directory so the rename survives a crash or host reboot.
+func writeAtomicFile(path, pattern, label string, data []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create %s dir %q: %w", label, dir, err)
+	}
+	tmp, err := os.CreateTemp(dir, pattern)
 	if err != nil {
-		return fmt.Errorf("create temp budget ledger: %w", err)
+		return fmt.Errorf("create temp %s: %w", label, err)
 	}
 	tmpName := tmp.Name()
 	cleanup := true
@@ -133,23 +225,26 @@ func (l *Ledger) persistLocked() error {
 	}()
 	if err := tmp.Chmod(0o600); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("chmod budget ledger: %w", err)
+		return fmt.Errorf("chmod %s: %w", label, err)
 	}
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("write budget ledger: %w", err)
+		return fmt.Errorf("write %s: %w", label, err)
 	}
 	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("sync budget ledger: %w", err)
+		return fmt.Errorf("sync %s: %w", label, err)
 	}
 	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close budget ledger: %w", err)
+		return fmt.Errorf("close %s: %w", label, err)
 	}
-	if err := os.Rename(tmpName, l.path); err != nil {
-		return fmt.Errorf("rename budget ledger: %w", err)
+	if err := renameFile(tmpName, path); err != nil {
+		return fmt.Errorf("rename %s: %w", label, err)
 	}
 	cleanup = false
+	if err := syncParentDir(dir); err != nil {
+		return fmt.Errorf("sync %s dir %q: %w", label, dir, err)
+	}
 	return nil
 }
 

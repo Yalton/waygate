@@ -17,6 +17,9 @@ func (l *Ledger) Settle(id string, in SettleInput) (*Entry, error) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.persistErr != nil {
+		return nil, fmt.Errorf("budget ledger persistence unavailable: %w", l.persistErr)
+	}
 	e, ok := l.state.Entries[id]
 	if !ok || e == nil {
 		return nil, fmt.Errorf("budget entry %q not found", id)
@@ -24,6 +27,7 @@ func (l *Ledger) Settle(id string, in SettleInput) (*Entry, error) {
 	if e.Status != StatusReserved {
 		return cloneEntry(e), nil
 	}
+	orig := cloneEntry(e)
 	if !in.RouteEvidence || in.Fallback ||
 		strings.TrimSpace(in.ActualProvider) == "" || strings.TrimSpace(in.ActualModel) == "" ||
 		in.ActualProvider != e.ExpectedProvider || in.ActualModel != e.ExpectedModel {
@@ -53,6 +57,7 @@ func (l *Ledger) Settle(id string, in SettleInput) (*Entry, error) {
 	e.UpdatedAt = now
 	markOverReserved(e, cost)
 	if err := l.persistLocked(); err != nil {
+		*e = *orig
 		return nil, err
 	}
 	return cloneEntry(e), nil
@@ -66,6 +71,9 @@ func (l *Ledger) Hold(id, reason string, in SettleInput) (*Entry, error) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.persistErr != nil {
+		return nil, fmt.Errorf("budget ledger persistence unavailable: %w", l.persistErr)
+	}
 	e, ok := l.state.Entries[id]
 	if !ok || e == nil {
 		return nil, fmt.Errorf("budget entry %q not found", id)
@@ -77,6 +85,7 @@ func (l *Ledger) Hold(id, reason string, in SettleInput) (*Entry, error) {
 }
 
 func (l *Ledger) holdLocked(e *Entry, reason string, in SettleInput) (*Entry, error) {
+	orig := cloneEntry(e)
 	now := l.now()
 	if in.UsagePresent && in.Usage.Valid() {
 		e.Usage = in.Usage
@@ -106,6 +115,7 @@ func (l *Ledger) holdLocked(e *Entry, reason string, in SettleInput) (*Entry, er
 	e.UpdatedAt = now
 	e.SettledAt = nil
 	if err := l.persistLocked(); err != nil {
+		*e = *orig
 		return nil, err
 	}
 	return cloneEntry(e), nil
@@ -119,6 +129,9 @@ func (l *Ledger) Release(id, reason string) (*Entry, error) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.persistErr != nil {
+		return nil, fmt.Errorf("budget ledger persistence unavailable: %w", l.persistErr)
+	}
 	e, ok := l.state.Entries[id]
 	if !ok || e == nil {
 		return nil, fmt.Errorf("budget entry %q not found", id)
@@ -126,6 +139,7 @@ func (l *Ledger) Release(id, reason string) (*Entry, error) {
 	if e.Status != StatusReserved {
 		return cloneEntry(e), nil
 	}
+	orig := cloneEntry(e)
 	now := l.now()
 	e.Status = StatusReleased
 	e.HeldUSD = 0
@@ -136,6 +150,7 @@ func (l *Ledger) Release(id, reason string) (*Entry, error) {
 	e.SettledAt = &now
 	e.UpdatedAt = now
 	if err := l.persistLocked(); err != nil {
+		*e = *orig
 		return nil, err
 	}
 	return cloneEntry(e), nil
@@ -150,6 +165,9 @@ func (l *Ledger) Resolve(id string, in ResolveInput) (*Entry, error) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.persistErr != nil {
+		return nil, fmt.Errorf("budget ledger persistence unavailable: %w", l.persistErr)
+	}
 	e, ok := l.state.Entries[id]
 	if !ok || e == nil {
 		return nil, fmt.Errorf("budget entry %q not found", id)
@@ -157,6 +175,7 @@ func (l *Ledger) Resolve(id string, in ResolveInput) (*Entry, error) {
 	if e.Status == StatusReserved {
 		return nil, errors.New("entry is still an active in-flight reservation; wait for it to settle or hold")
 	}
+	orig := cloneEntry(e)
 	usageProvided := in.InputTokens != nil || in.OutputTokens != nil ||
 		in.CachedTokens != nil || in.CacheWriteTokens != nil
 	usage := e.Usage
@@ -220,6 +239,7 @@ func (l *Ledger) Resolve(id string, in ResolveInput) (*Entry, error) {
 	e.OverReservedReason = ""
 	markOverReserved(e, finalUSD)
 	if err := l.persistLocked(); err != nil {
+		*e = *orig
 		return nil, err
 	}
 	return cloneEntry(e), nil

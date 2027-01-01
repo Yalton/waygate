@@ -23,6 +23,9 @@ func (l *Ledger) Admit(scopes map[string]config.BudgetScopeConfig, req AdmitRequ
 	if scopeName == "" {
 		return nil, 0, nil
 	}
+	if persistErr := l.persistenceError(); persistErr != nil {
+		return nil, 0, l.persistenceDenial(scopeName, scope, req, persistErr)
+	}
 	if err := scope.Validate(); err != nil {
 		return nil, 0, l.recordDenial(scopeName, req, "budget_scope_invalid", err.Error(), 0, scope.CapUSD, 0)
 	}
@@ -185,8 +188,10 @@ func (l *Ledger) denyLocked(scope string, req AdmitRequest, code, message string
 		RemainingUSD: remaining,
 		CreatedAt:    l.now(),
 	}
+	before := len(l.state.Denials)
 	l.state.Denials = append(l.state.Denials, denial)
 	if err := l.persistLocked(); err != nil {
+		l.state.Denials = l.state.Denials[:before]
 		message += " (denial audit persist failed: " + err.Error() + ")"
 	}
 	return &DenialError{
@@ -199,5 +204,27 @@ func (l *Ledger) denyLocked(scope string, req AdmitRequest, code, message string
 		RequestedUSD: requested,
 		CapUSD:       capUSD,
 		RemainingUSD: remaining,
+	}
+}
+
+func (l *Ledger) persistenceError() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.persistErr
+}
+
+func (l *Ledger) persistenceDenial(scopeName string, scope config.BudgetScopeConfig, req AdmitRequest, err error) *DenialError {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	summary := l.summarizeScopeLocked(scopeName, scope)
+	return &DenialError{
+		DenialID:     newID("bgd"),
+		Code:         "ledger_error",
+		Message:      "budget ledger persistence failed; admissions are blocked until restart: " + err.Error(),
+		Scope:        scopeName,
+		KeyName:      req.KeyName,
+		Role:         req.Role,
+		CapUSD:       scope.CapUSD,
+		RemainingUSD: summary.RemainingUSD,
 	}
 }
