@@ -36,8 +36,8 @@
             <td data-label="Kind"><code>{{ .Kind }}</code></td>
             <td data-label="Upstream"><code>{{ .Name }}</code></td>
             <td data-label="Recent calls"><span class="badge badge-{{ .State }}">{{ .State }}</span></td>
-            <td data-label="Last 15 min">{{ if .RecentTotal }}{{ .RecentFailures }} of {{ .RecentTotal }}{{ else }}<span class="quiet">no calls</span>{{ end }}</td>
-            <td data-label="Since start">{{ .TotalFailures }} of {{ .TotalCalls }}</td>
+            <td data-label="Failed, 15 min">{{ if .RecentTotal }}{{ .RecentFailures }} of {{ .RecentTotal }}{{ else }}<span class="quiet">no calls</span>{{ end }}</td>
+            <td data-label="Failed since start">{{ .TotalFailures }} of {{ .TotalCalls }}</td>
             <td data-label="Last failure">{{ if .LastFailureAt.IsZero }}<span class="quiet">none</span>{{ else }}{{ ago .LastFailureAt }}{{ end }}</td>
             <td data-label="Current error" class="wrap">{{ if .Cause }}<span class="badge badge-{{ .Cause }}">{{ .Cause }}</span> {{ end }}{{ if .LastError }}<span class="error-text">{{ template "long-text" .LastError }}</span>{{ else }}<span class="quiet">none</span>{{ end }}</td>
           </tr>

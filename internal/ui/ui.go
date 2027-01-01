@@ -380,6 +380,9 @@ func toolSummary(rows []MCPRow) string {
 			namespaces++
 		}
 	}
+	if namespaces < len(rows) {
+		return fmt.Sprintf("%d tools in %d of %d namespaces; the others have no tool list now", tools, namespaces, len(rows))
+	}
 	return fmt.Sprintf("%d tools in %d namespaces", tools, namespaces)
 }
 

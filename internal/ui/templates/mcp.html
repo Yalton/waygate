@@ -71,7 +71,7 @@
       </div>
       <p class="tool-status" role="status" data-all="{{ .ToolSummary }}">{{ .ToolSummary }}</p>
       {{ range .Namespaces }}{{ if .ToolDetails }}
-      <details class="tool-group">
+      <details class="tool-group" data-namespace="{{ .Namespace }}">
         <summary><code>{{ .Namespace }}</code> <span class="tool-count">{{ .ToolCount }}</span> <span class="quiet">{{ .Description }}</span></summary>
         <ul class="tool-list">
           {{ range .ToolDetails }}
@@ -112,9 +112,17 @@
           delete group.dataset.wasOpen;
         }
       }
-      // In the keys table, a key with a tool list but no match in it goes too.
+      // In the keys table, a key without a match goes too. A key that may use
+      // every tool of its namespaces matches when one of those has the tool.
+      const found = new Set();
+      for (const tool of document.querySelectorAll('#tools-panel .tool-item > code')) {
+        const name = tool.textContent.toLowerCase();
+        if (words.every(w => name.includes(w))) found.add(tool.closest('.tool-group').dataset.namespace);
+      }
       for (const row of panel.querySelectorAll('tbody tr')) {
-        row.hidden = row.querySelector('.tool-group') !== null && row.querySelector('.tool-group:not([hidden])') === null;
+        const viaAll = row.dataset.allTools !== undefined &&
+          [...found].some(ns => row.dataset.allTools.split(' ').some(n => n === '*' || n === ns));
+        row.hidden = searching && !viaAll && row.querySelector('.tool-group:not([hidden])') === null;
       }
       const status = panel.querySelector('.tool-status');
       if (!searching) status.textContent = status.dataset.all;

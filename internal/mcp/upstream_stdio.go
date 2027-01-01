@@ -126,7 +126,7 @@ func (u *StdioUpstream) ensureStarted(ctx context.Context) error {
 	})
 	res, err := u.callRaw(ctx, "initialize", initParams)
 	if err != nil {
-		return fmt.Errorf("mcp stdio %q initialize: %w", u.namespace, err)
+		return fmt.Errorf("initialize: %w", err)
 	}
 	u.startMu.Lock()
 	u.caps = parseCapabilities(res)

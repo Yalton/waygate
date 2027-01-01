@@ -472,7 +472,7 @@ func TestToolsPanelListsEveryToolByNamespace(t *testing.T) {
 	sb := mcp.NewSwitchboard(cfg.MCP)
 	defer sb.Close()
 	body := renderAdmin(DataProvider{Config: cfg, Switchboard: sb}, false)
-	for _, want := range []string{`<details class="tool-group">`, "<code>ops__start</code>", "Starts a job", "<code>ops__stop</code>", long, "2 tools in", "filterTools('tools-panel'"} {
+	for _, want := range []string{`<details class="tool-group" data-namespace="ops">`, "<code>ops__start</code>", "Starts a job", "<code>ops__stop</code>", long, "2 tools in", "filterTools('tools-panel'"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("tools panel is missing %q", want)
 		}

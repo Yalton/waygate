@@ -178,7 +178,7 @@ func (u *HTTPUpstream) ensureInitialized(ctx context.Context) error {
 
 	res, _, err := u.sendRPCLocked(ctx, "initialize", initParams, true)
 	if err != nil {
-		return fmt.Errorf("mcp upstream %q initialize: %w", u.namespace, err)
+		return fmt.Errorf("initialize: %w", err)
 	}
 	caps := parseCapabilities(res)
 	u.caps.Store(&caps)

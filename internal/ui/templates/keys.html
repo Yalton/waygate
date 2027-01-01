@@ -12,7 +12,7 @@
         </div>
       </div>
       {{ if .Keys }}
-      <p class="tool-status" role="status" data-all="" data-note="Keys that may use all tools of their namespaces stay listed."></p>
+      <p class="tool-status" role="status" data-all="" data-note="Keys marked all are listed when one of their namespaces has such a tool."></p>
       <div class="table-wrap">
       <table class="keys-table">
         <thead>
@@ -27,7 +27,7 @@
         </thead>
         <tbody>
           {{ range .Keys }}
-          <tr>
+          <tr{{ if .ToolsAll }} data-all-tools="{{ range .Namespaces }}{{ . }} {{ else }}*{{ end }}"{{ end }}>
             <td data-label="Key"><code>{{ .Name }}</code></td>
             <td data-label="Model roles" class="scope-list">{{ if .NoRoles }}<span class="scope-all">none</span>{{ else }}<div>{{ template "scope-list" .Roles }}</div>{{ end }}</td>
             <td data-label="Namespaces" class="scope-list"><div>{{ template "scope-list" .Namespaces }}</div></td>
