@@ -355,9 +355,9 @@ func problems(namespaces []MCPRow, statuses []health.UpstreamStatus) []Problem {
 		if h.Cause == "" {
 			continue
 		}
-		what := fmt.Sprintf("%s: %d of %d calls failed in the last 15 minutes", h.Kind, h.RecentFailures, h.RecentTotal)
+		what := fmt.Sprintf("%s, %d of %d calls failed in the last 15 minutes", kindLabel(h.Kind), h.RecentFailures, h.RecentTotal)
 		if h.RecentTotal == 0 {
-			what = fmt.Sprintf("%s: the last %d calls failed, none since %s", h.Kind, h.ConsecutiveFailures, ago(h.LastFailureAt))
+			what = fmt.Sprintf("%s, the last %d calls failed, none since %s", kindLabel(h.Kind), h.ConsecutiveFailures, ago(h.LastFailureAt))
 		}
 		out = append(out, Problem{Name: h.Name, Cause: string(h.Cause), What: what})
 		if h.Kind == "mcp" {
@@ -366,10 +366,20 @@ func problems(namespaces []MCPRow, statuses []health.UpstreamStatus) []Problem {
 	}
 	for _, ns := range namespaces {
 		if ns.LastError != "" && !ns.Disabled && !seen[ns.Namespace] {
-			out = append(out, Problem{Name: ns.Namespace, Cause: ns.Status, What: "mcp: its tool list could not be loaded"})
+			out = append(out, Problem{Name: ns.Namespace, Cause: ns.Status, What: "MCP server, its tool list could not be loaded"})
 		}
 	}
 	return out
+}
+
+func kindLabel(kind string) string {
+	switch kind {
+	case "mcp":
+		return "MCP server"
+	case "provider":
+		return "model provider"
+	}
+	return kind
 }
 
 func toolSummary(rows []MCPRow) string {

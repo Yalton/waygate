@@ -119,15 +119,19 @@
         const name = tool.textContent.toLowerCase();
         if (words.every(w => name.includes(w))) found.add(tool.closest('.tool-group').dataset.namespace);
       }
-      for (const row of panel.querySelectorAll('tbody tr')) {
+      const rows = panel.querySelectorAll('tbody tr');
+      for (const row of rows) {
         const viaAll = row.dataset.allTools !== undefined &&
           [...found].some(ns => row.dataset.allTools.split(' ').some(n => n === '*' || n === ns));
         row.hidden = searching && !viaAll && row.querySelector('.tool-group:not([hidden])') === null;
       }
       const status = panel.querySelector('.tool-status');
+      const keys = [...rows].filter(row => !row.hidden).length;
+      const hits = rows.length ? keys : shown;
       if (!searching) status.textContent = status.dataset.all;
-      else status.textContent = shown === 0 ? 'Nothing matches "' + query.trim() + '"' : shown + (shown === 1 ? ' match' : ' matches');
-      if (searching && status.dataset.note) status.textContent += '. ' + status.dataset.note;
+      else if (hits === 0) status.textContent = 'Nothing matches "' + query.trim() + '"';
+      else if (rows.length) status.textContent = keys + (keys === 1 ? ' key reaches' : ' keys reach') + ' a matching tool. ' + status.dataset.note;
+      else status.textContent = shown + (shown === 1 ? ' match' : ' matches');
     }
 
     function foldTools(panelId, open) {
