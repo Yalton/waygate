@@ -23,6 +23,15 @@ type LedgerState struct {
 	Denials []Denial          `json:"denials,omitempty"`
 }
 
+// ledgerDocument decodes an existing ledger while distinguishing absent or
+// null required fields from their zero values. The durable format requires an
+// explicit supported version and a non-null entries map.
+type ledgerDocument struct {
+	Version *int               `json:"version"`
+	Entries *map[string]*Entry `json:"entries"`
+	Denials []Denial           `json:"denials,omitempty"`
+}
+
 // ErrLedgerMissing reports that a budget ledger file disappeared after it had
 // been initialized. Startup must fail closed rather than serve paid traffic
 // against an empty ledger.
@@ -103,21 +112,11 @@ func Open(path string) (*Ledger, error) {
 		return nil, fmt.Errorf("read budget ledger %q: %w", l.path, err)
 	}
 	l.fileExisted = true
-	if len(strings.TrimSpace(string(data))) == 0 {
-		if err := l.ensureInitializedMarker(); err != nil {
-			return nil, err
-		}
-		return l, nil
+	state, err := parseLedgerDocument(l.path, data)
+	if err != nil {
+		return nil, err
 	}
-	if err := json.Unmarshal(data, &l.state); err != nil {
-		return nil, fmt.Errorf("parse budget ledger %q: %w", l.path, err)
-	}
-	if l.state.Entries == nil {
-		l.state.Entries = make(map[string]*Entry)
-	}
-	if l.state.Version == 0 {
-		l.state.Version = ledgerVersion
-	}
+	l.state = state
 	changed := l.recoverRestartLocked()
 	if changed {
 		if err := l.persistLocked(); err != nil {
@@ -128,6 +127,37 @@ func Open(path string) (*Ledger, error) {
 		return nil, err
 	}
 	return l, nil
+}
+
+// parseLedgerDocument validates an existing ledger before any restart recovery
+// or rewrite. Blank input, top-level null, absent or unsupported versions and
+// absent or null entries maps are rejected so truncated or structurally empty
+// history can never be mistaken for a fresh empty ledger.
+func parseLedgerDocument(path string, data []byte) (LedgerState, error) {
+	if len(strings.TrimSpace(string(data))) == 0 {
+		return LedgerState{}, fmt.Errorf("parse budget ledger %q: empty ledger document", path)
+	}
+	var doc *ledgerDocument
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return LedgerState{}, fmt.Errorf("parse budget ledger %q: %w", path, err)
+	}
+	if doc == nil {
+		return LedgerState{}, fmt.Errorf("parse budget ledger %q: ledger document is null", path)
+	}
+	if doc.Version == nil {
+		return LedgerState{}, fmt.Errorf("parse budget ledger %q: missing required version", path)
+	}
+	if *doc.Version != ledgerVersion {
+		return LedgerState{}, fmt.Errorf("parse budget ledger %q: unsupported version %d (supported version is %d)", path, *doc.Version, ledgerVersion)
+	}
+	if doc.Entries == nil || *doc.Entries == nil {
+		return LedgerState{}, fmt.Errorf("parse budget ledger %q: missing or null required entries map", path)
+	}
+	return LedgerState{
+		Version: *doc.Version,
+		Entries: *doc.Entries,
+		Denials: doc.Denials,
+	}, nil
 }
 
 // FileExisted reports whether the ledger file was present when Open was called.
