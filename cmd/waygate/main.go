@@ -57,6 +57,10 @@ func main() {
 		}
 	case "config":
 		os.Exit(runConfig(os.Args[2:], os.Stdout, os.Stderr))
+	case "tool-check":
+		if err := cli.RunToolCheckCommand(os.Args[2:], os.Stdout); err != nil {
+			log.Fatalf("waygate tool-check: %v", err)
+		}
 	case "help", "-h", "--help":
 		printUsage()
 	default:
@@ -77,6 +81,7 @@ Usage:
   waygate provider <list|set|remove> [flags]
   waygate key <list|show|create|delete|grant|revoke|set|reset|hash> [flags]
   waygate config export [--config F] [--state-file F] [--out F] [--check] [--json]
+  waygate tool-check [--contract F]
 
 Flags (serve):
   --config string        Path to YAML config file (default: WAYGATE_CONFIG or "waygate.yaml")
