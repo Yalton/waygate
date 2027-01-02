@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 )
 
 type ToolContract struct {
@@ -30,12 +31,19 @@ const toolContractRepairNote = "Repair: bring the tool back on its upstream serv
 
 // RunToolCheckCommand checks a running Waygate's /mcp tools/list against a
 // checked-in contract file. Address and key come only from WAYGATE_URL and
-// WAYGATE_KEY and are never printed.
+// WAYGATE_KEY and are never printed. Transient errors or missing groups are
+// retried up to --retries times (default 3, 1m apart); only the last try's
+// failure is reported.
 func RunToolCheckCommand(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("tool-check", flag.ContinueOnError)
 	contractPath := fs.String("contract", "internal/cli/agent_tool_contract.json", "path to agent tool contract JSON")
+	retries := fs.Int("retries", 3, "total attempts before failing")
+	retryWait := fs.Duration("retry-wait", time.Minute, "wait between attempts")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *retries < 1 {
+		*retries = 1
 	}
 	baseURL := strings.TrimSpace(os.Getenv("WAYGATE_URL"))
 	key := strings.TrimSpace(os.Getenv("WAYGATE_KEY"))
@@ -52,6 +60,21 @@ func RunToolCheckCommand(args []string, stdout io.Writer) error {
 		return fmt.Errorf("parse contract %s: %w", *contractPath, err)
 	}
 
+	var lastErr error
+	for attempt := 1; attempt <= *retries; attempt++ {
+		if attempt > 1 && *retryWait > 0 {
+			time.Sleep(*retryWait)
+		}
+		lastErr = checkLiveOnce(baseURL, key, contract)
+		if lastErr == nil {
+			fmt.Fprintf(stdout, "tool-check: ok (%d tools verified)\n", countContractTools(contract))
+			return nil
+		}
+	}
+	return lastErr
+}
+
+func checkLiveOnce(baseURL, key string, contract ToolContract) error {
 	rawResp, err := postMCPToolsList(baseURL, key)
 	if err != nil {
 		return err
@@ -71,19 +94,23 @@ func RunToolCheckCommand(args []string, stdout io.Writer) error {
 	if rpc.Error != nil {
 		return fmt.Errorf("waygate tools/list failed (code %d): %s", rpc.Error.Code, rpc.Error.Message)
 	}
-
 	if issues := CompareToolContract(contract, rpc.Result.Tools); len(issues) > 0 {
 		return fmt.Errorf("tool contract check failed:\n- %s\n\n%s", strings.Join(issues, "\n- "), toolContractRepairNote)
 	}
-	fmt.Fprintf(stdout, "tool-check: ok (%d tools verified)\n", countContractTools(contract))
 	return nil
 }
 
 // CompareToolContract returns every mismatch between contract and live tools.
+// If a namespace has no tools at all in live, it reports that once rather than
+// listing every tool in the namespace.
 func CompareToolContract(contract ToolContract, live []ListedTool) []string {
 	byName := make(map[string]ListedTool, len(live))
+	nsPresent := make(map[string]bool)
 	for _, t := range live {
 		byName[t.Name] = t
+		if ns, _, ok := strings.Cut(t.Name, "__"); ok {
+			nsPresent[ns] = true
+		}
 	}
 	var issues []string
 	namespaces := make([]string, 0, len(contract.Namespaces))
@@ -93,6 +120,10 @@ func CompareToolContract(contract ToolContract, live []ListedTool) []string {
 	sort.Strings(namespaces)
 
 	for _, ns := range namespaces {
+		if !nsPresent[ns] {
+			issues = append(issues, fmt.Sprintf("no tools from %s: its server is down or it was renamed", ns))
+			continue
+		}
 		for _, ct := range contract.Namespaces[ns] {
 			full := ns + "__" + ct.Name
 			got, ok := byName[full]
