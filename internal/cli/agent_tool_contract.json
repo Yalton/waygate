@@ -1,0 +1,166 @@
+{
+  "namespaces": {
+    "agora": [
+      {
+        "name": "post",
+        "required": {
+          "headline": "string"
+        }
+      }
+    ],
+    "beelze": [
+      {
+        "name": "search",
+        "required": {
+          "query": "string"
+        }
+      },
+      {
+        "name": "acquire",
+        "required": {
+          "goal": "string",
+          "url": "string"
+        }
+      },
+      {
+        "name": "read_document",
+        "required": {
+          "artifact_id": "string"
+        }
+      },
+      {
+        "name": "research",
+        "required": {
+          "topic": "string"
+        }
+      }
+    ],
+    "desk_read": [
+      {
+        "name": "board_cards",
+        "required": {
+          "buckets": "array"
+        }
+      }
+    ],
+    "desk_write": [
+      {
+        "name": "create_card",
+        "required": {
+          "description": "string",
+          "title": "string"
+        }
+      },
+      {
+        "name": "edit_card",
+        "required": {
+          "task_id": "integer"
+        }
+      },
+      {
+        "name": "complete_card",
+        "required": {
+          "task_id": "integer"
+        }
+      },
+      {
+        "name": "delete_card",
+        "required": {
+          "task_id": "integer"
+        }
+      }
+    ],
+    "forgejo": [
+      {
+        "name": "get_file_contents",
+        "required": {
+          "owner": "string",
+          "repo": "string"
+        }
+      },
+      {
+        "name": "actions_run_read",
+        "required": {
+          "method": "string",
+          "owner": "string",
+          "repo": "string"
+        }
+      },
+      {
+        "name": "repo_read",
+        "required": {
+          "method": "string"
+        }
+      },
+      {
+        "name": "list_pull_requests",
+        "required": {
+          "owner": "string",
+          "repo": "string"
+        }
+      }
+    ],
+    "opmodel": [
+      {
+        "name": "work_items"
+      },
+      {
+        "name": "get",
+        "required": {
+          "id": "string"
+        }
+      }
+    ],
+    "vapula": [
+      {
+        "name": "create_bead",
+        "required": {
+          "repo": "string",
+          "title": "string"
+        }
+      },
+      {
+        "name": "list_beads",
+        "required": {
+          "repo": "string"
+        }
+      },
+      {
+        "name": "show_bead",
+        "required": {
+          "id": "string",
+          "repo": "string"
+        }
+      },
+      {
+        "name": "submit_job",
+        "required": {
+          "task": "string"
+        }
+      },
+      {
+        "name": "job_status",
+        "required": {
+          "job_id": "string"
+        }
+      }
+    ],
+    "vikunja": [
+      {
+        "name": "board_cards",
+        "required": {
+          "buckets": "array"
+        }
+      },
+      {
+        "name": "goals_record"
+      },
+      {
+        "name": "card_comments",
+        "required": {
+          "ids": "array"
+        }
+      }
+    ]
+  }
+}

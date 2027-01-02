@@ -1,0 +1,28 @@
+# Checks the live Waygate /mcp tools/list against the checked-in agent tool contract; this workflow is not a required check for merging pull requests.
+name: Tool Contract
+
+on:
+  schedule:
+    - cron: '15 11 * * *'
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  tool-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Check live Waygate tool contract
+        env:
+          WAYGATE_URL: ${{ secrets.WAYGATE_CONTRACT_URL }}
+          WAYGATE_KEY: ${{ secrets.WAYGATE_CONTRACT_KEY }}
+        run: go run ./cmd/waygate tool-check

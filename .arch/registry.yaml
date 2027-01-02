@@ -121,7 +121,7 @@ concepts:
       subcommands.
     reason: "Client-side tooling runs on the caller's machine against a remote Waygate, so it cannot live in server."
     paths: ["internal/cli/**"]
-    env: [WAYGATE_URL, WAYGATE_ADMIN_TOKEN]
+    env: [WAYGATE_URL, WAYGATE_ADMIN_TOKEN, WAYGATE_KEY]
   - id: "config"
     name: "Config"
     summary: |

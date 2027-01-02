@@ -96,6 +96,25 @@ func (c *AdminClient) do(method, path string, body any) ([]byte, error) {
 	return raw, nil
 }
 
+func postMCPToolsList(baseURL, key string) ([]byte, error) {
+	c := &AdminClient{
+		BaseURL:    strings.TrimRight(baseURL, "/"),
+		AdminToken: key,
+		HTTPClient: &http.Client{Timeout: 30 * time.Second},
+	}
+	raw, err := c.do(http.MethodPost, "/mcp", map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/list",
+	})
+	if err != nil {
+		var uerr *url.Error
+		if errors.As(err, &uerr) {
+			return nil, errors.New("waygate could not be reached")
+		}
+		return nil, fmt.Errorf("waygate request failed: %v", err)
+	}
+	return raw, nil
+}
+
 // reorderFlagsFirst moves --flag / --flag=val tokens ahead of positional
 // arguments so users can pass flags before or after positional args.
 func reorderFlagsFirst(args []string, boolFlags map[string]bool) []string {
