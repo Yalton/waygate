@@ -54,11 +54,17 @@ type VirtualKey struct {
 	// AllowedToolArgs limits the values the key may pass to single tools;
 	// see ToolArgLimits.
 	AllowedToolArgs ToolArgLimits `yaml:"allowed_tool_args,omitempty"`
+	// ListOnly restricts the key to listing allowed MCP tools; it may not
+	// call tools, read resources/prompts, or use any model role.
+	ListOnly bool `yaml:"list_only,omitempty" json:"list_only,omitempty"`
 }
 
 // AllowsRole reports whether this virtual key is permitted to call role.
 // An empty allowlist or "*" allows all roles.
 func (k VirtualKey) AllowsRole(role string) bool {
+	if k.ListOnly {
+		return false
+	}
 	if len(k.AllowedRoles) == 0 {
 		return true
 	}

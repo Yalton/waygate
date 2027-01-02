@@ -332,6 +332,9 @@ func (s *Switchboard) HandleJSONRPC(ctx context.Context, raw []byte, vk *config.
 	if !ok {
 		return marshalRPCError(req.ID, -32601, "method not found: "+req.Method), false
 	}
+	if vk != nil && vk.ListOnly && req.Method != "initialize" && req.Method != "ping" && req.Method != "tools/list" {
+		return marshalRPCError(req.ID, -32003, fmt.Sprintf("virtual key %q is list-only and may not call %s", vk.Name, req.Method)), false
+	}
 	return handler(s, withCaller(ctx, vk), req, vk), false
 }
 
