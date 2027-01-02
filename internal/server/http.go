@@ -161,6 +161,10 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 		writeOpenAIError(w, http.StatusUnauthorized, "authentication_error", "invalid or missing bearer token")
 		return
 	}
+	if vk != nil && vk.ListOnly {
+		writeOpenAIError(w, http.StatusForbidden, "permission_error", fmt.Sprintf("virtual key %q is list-only and may not use models", vk.Name))
+		return
+	}
 	var allowFn func(string) bool
 	if vk != nil {
 		allowFn = vk.AllowsRole

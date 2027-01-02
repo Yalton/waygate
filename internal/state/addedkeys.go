@@ -25,6 +25,7 @@ type AddedKey struct {
 	AllowedRoles      []string `json:"allowed_roles"`
 	AllowedNamespaces []string `json:"allowed_namespaces"`
 	AllowedTools      []string `json:"allowed_tools,omitempty"`
+	ListOnly          bool     `json:"list_only,omitempty"`
 }
 
 func (k AddedKey) virtualKey(name string) config.VirtualKey {
@@ -34,6 +35,7 @@ func (k AddedKey) virtualKey(name string) config.VirtualKey {
 		AllowedRoles:      append([]string(nil), k.AllowedRoles...),
 		AllowedNamespaces: append([]string(nil), k.AllowedNamespaces...),
 		AllowedTools:      cloneList(k.AllowedTools),
+		ListOnly:          k.ListOnly,
 	}
 }
 
@@ -57,6 +59,7 @@ type NewKey struct {
 	AllowedRoles      []string `json:"allowed_roles"`
 	AllowedNamespaces []string `json:"allowed_namespaces"`
 	AllowedTools      []string `json:"allowed_tools,omitempty"`
+	ListOnly          bool     `json:"list_only,omitempty"`
 }
 
 var keyNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
@@ -101,6 +104,7 @@ func (s *Store) CreateKey(nk NewKey) (*config.Config, string, error) {
 		AllowedRoles:      append([]string(nil), nk.AllowedRoles...),
 		AllowedNamespaces: append([]string(nil), nk.AllowedNamespaces...),
 		AllowedTools:      cloneList(nk.AllowedTools),
+		ListOnly:          nk.ListOnly,
 	}
 	out, err := s.commitLocked(next)
 	if err != nil {

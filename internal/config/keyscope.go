@@ -85,6 +85,7 @@ type KeyView struct {
 	AllowedTools      []string `json:"allowed_tools"`
 	// AllowedToolArgs lists per-tool argument limits; empty when none.
 	AllowedToolArgs ToolArgLimits `json:"allowed_tool_args"`
+	ListOnly        bool          `json:"list_only,omitempty"`
 	// Overridden lists the fields changed at runtime (state file) rather
 	// than taken from waygate.yaml.
 	Overridden []string `json:"overridden"`
@@ -108,6 +109,7 @@ func ViewKey(vk VirtualKey, override KeyScope) KeyView {
 		AllowedNamespaces: nonNil(vk.AllowedNamespaces),
 		AllowedTools:      nonNil(vk.AllowedTools),
 		AllowedToolArgs:   vk.AllowedToolArgs.Clone(),
+		ListOnly:          vk.ListOnly,
 		Overridden:        []string{},
 		Source:            KeySourceConfig,
 	}
