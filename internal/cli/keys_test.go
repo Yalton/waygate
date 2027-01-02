@@ -61,6 +61,30 @@ func TestToolArgFlagArrayForm(t *testing.T) {
 	}
 }
 
+func TestToolArgFlagRepeatedMerges(t *testing.T) {
+	var f toolArgFlag
+	for _, v := range []string{
+		"vapula__add_label.label=agent:hands-on",
+		"vapula__add_label.label=goal:0",
+		"vapula__add_label.label=agent:hands-on", // a repeat does not duplicate
+		"vapula__create_bead.labels[]=order:*",   // another argument stays untouched
+	} {
+		if err := f.Set(v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := f.limits["vapula__add_label"]["label"]
+	if strings.Join(got, ",") != "agent:hands-on,goal:0" {
+		t.Fatalf("merged limits = %v", got)
+	}
+	if other := f.limits["vapula__create_bead"]["labels[]"]; len(other) != 1 || other[0] != "order:*" {
+		t.Fatalf("other argument limits = %v", other)
+	}
+	if err := f.limits.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestToolArgFlagForbiddenForm(t *testing.T) {
 	var f toolArgFlag
 	if err := f.Set("vapula__create_bead.parent!="); err != nil {

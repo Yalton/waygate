@@ -64,6 +64,36 @@ func TestKeyCreateWritesSecretFile(t *testing.T) {
 	}
 }
 
+func TestKeySetToolArgRepeatedMerges(t *testing.T) {
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		body = nil
+		_ = json.Unmarshal(b, &body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"key":{"name":"supervisor","allowed_roles":[],"allowed_namespaces":["vapula"],"allowed_tools":["vapula__add_label"],"allowed_tool_args":{"vapula__add_label":{"label":["agent:hands-on","goal:0"]}},"overridden":["allowed_tool_args"],"source":"waygate.yaml"}}`)
+	}))
+	defer srv.Close()
+	var out bytes.Buffer
+	// Two --tool-arg flags for the same argument must keep both values; the
+	// last one must not silently drop the first (CIT-1009). Repeating an
+	// identical value does not duplicate it.
+	err := RunKeyCommand([]string{"set", "supervisor", "--url", srv.URL, "--admin-token", "a",
+		"--tool-arg", "vapula__add_label.label=agent:hands-on",
+		"--tool-arg", "vapula__add_label.label=goal:0",
+		"--tool-arg", "vapula__add_label.label=agent:hands-on"}, nil, &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(body)
+	if string(raw) != `{"allowed_tool_args":{"vapula__add_label":{"label":["agent:hands-on","goal:0"]}}}` {
+		t.Fatalf("request = %s", raw)
+	}
+	if !strings.Contains(out.String(), "limit:      vapula__add_label.label = agent:hands-on, goal:0") {
+		t.Fatalf("output = %s", out.String())
+	}
+}
+
 func TestKeyHash(t *testing.T) {
 	var out bytes.Buffer
 	if err := RunKeyCommand([]string{"hash"}, strings.NewReader("s3cret\n"), &out); err != nil {
