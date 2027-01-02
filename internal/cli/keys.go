@@ -21,7 +21,8 @@ const keyUsage = `usage: waygate key <list|show|grant|revoke|set|reset|create|de
   grant  <name> <namespace>...           add MCP namespaces to the key (spaces or commas)
   revoke <name> <namespace>...           remove MCP namespaces from the key
   set    <name> [--namespaces a,b] [--tools ns__tool,...]   replace the lists ("*" for all)
-         [--tool-arg ns__tool.arg=v1,v2 ...]   replace argument limits (repeat; "none" clears them;
+         [--tool-arg ns__tool.arg=v1,v2 ...]   replace argument limits (commas list values for one
+                                               argument; repeats of the same tool.argument merge their values; "none" clears them all;
                                                "v*" is a prefix, "arg[]" limits each element of an array,
                                                "arg!=" forbids the argument)
   reset  <name>                          drop runtime scope changes
@@ -384,7 +385,10 @@ func hashSecret(in io.Reader, out io.Writer) error {
 }
 
 // toolArgFlag collects repeated --tool-arg ns__tool.arg=v1,v2 values into
-// argument limits. "none" yields an empty map, which clears the limits.
+// argument limits: comma-separated values list several allowed strings for one
+// argument, and repeating the flag for the same tool.argument merges the
+// values instead of replacing them. "none" yields an empty map, which clears
+// the limits.
 type toolArgFlag struct {
 	limits config.ToolArgLimits
 	set    bool
@@ -418,6 +422,15 @@ func (f *toolArgFlag) Set(v string) error {
 	if f.limits[tool] == nil {
 		f.limits[tool] = map[string][]string{}
 	}
-	f.limits[tool][arg] = vals
+	// Repeating --tool-arg for the same tool.argument merges the values, so a
+	// later flag never silently drops an earlier one. Values keep their order
+	// and duplicates are removed.
+	prev := f.limits[tool][arg]
+	for _, v := range vals {
+		if !contains(prev, v) {
+			prev = append(prev, v)
+		}
+	}
+	f.limits[tool][arg] = prev
 	return nil
 }

@@ -64,6 +64,13 @@ waygate key set ci-bot --tool-arg 'tracker__create_item.labels[]=priority:*,need
 waygate key set ci-bot --tool-arg none   # clear the limits
 ```
 
+Multiple values for one argument may be comma-separated in one flag or split across repeated `--tool-arg` flags for the same `tool.argument`; repeats merge in order without duplicates instead of keeping only the last flag. Both lines below set the same limit:
+
+```bash
+waygate key set ci-bot --tool-arg 'tracker__create_item.labels[]=priority:*,needs:review'
+waygate key set ci-bot --tool-arg tracker__create_item.labels[]=priority:* --tool-arg tracker__create_item.labels[]=needs:review
+```
+
 ## providers
 
 Each entry is a model backend:
