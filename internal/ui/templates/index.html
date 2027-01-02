@@ -499,6 +499,11 @@
         <div id="mcp-headers" class="kv-rows"></div>
         <button class="secondary sm" type="button" onclick="addKVRow('mcp-headers','Header-Name','value or ${ENV_VAR}')">+ Header</button>
       </div>
+      <div class="field" id="mcp-caller-field">
+        <label>Caller Header (optional)</label>
+        <input id="mcp-caller" type="text" placeholder="X-Caller">
+        <div class="field-hint">Each tool call carries the calling key's name in this header, so the server can tell callers apart.</div>
+      </div>
       <div class="field" id="mcp-env-field">
         <label>Environment Variables</label>
         <div id="mcp-env" class="kv-rows"></div>
@@ -719,6 +724,7 @@
       document.getElementById('mcp-env-field').style.display = stdio ? '' : 'none';
       document.getElementById('mcp-headers-field').style.display = stdio ? 'none' : '';
       document.getElementById('mcp-bearer-field').style.display = stdio ? 'none' : '';
+      document.getElementById('mcp-caller-field').style.display = stdio ? 'none' : '';
     }
 
     function fillMCPForm(ns, srv) {
@@ -740,6 +746,7 @@
       document.getElementById('mcp-bearer').value = bearer;
       document.getElementById('mcp-timeout').value = srv.timeout_seconds || 30;
       document.getElementById('mcp-health').value = srv.health_url || '';
+      document.getElementById('mcp-caller').value = srv.caller_header || '';
       document.getElementById('mcp-desc').value = srv.description || '';
       document.getElementById('mcp-enabled').checked = srv.enabled !== false;
       for (const id of ['mcp-headers', 'mcp-env']) document.getElementById(id).innerHTML = '';
@@ -784,6 +791,7 @@
         if (Object.keys(env).length) payload.env = env;
       } else {
         payload.url = endpoint;
+        payload.caller_header = document.getElementById('mcp-caller').value.trim();
         const headers = readKVRows('mcp-headers');
         if (bearer) {
           headers.Authorization = (bearer === MASKED || bearer.toLowerCase().startsWith('bearer ')) ? bearer : 'Bearer ' + bearer;

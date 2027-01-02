@@ -148,6 +148,10 @@ mcp:
       description: "Example Streamable HTTP MCP server"
       headers:
         Authorization: "Bearer ${DOCS_MCP_TOKEN:-}"
+      # Optional: each tool call carries the calling virtual key's name in this
+      # header, so the server can act for each caller under its own account.
+      # Waygate sets it; nothing a caller sends can change it.
+      # caller_header: X-Caller
       # Longer than the longest wait the server's tools offer: Waygate ends the
       # call when this runs out, and it counts as an upstream failure.
       timeout_seconds: 30
