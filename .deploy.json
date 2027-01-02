@@ -2,6 +2,7 @@
   "target": "ancillabox",
   "config_files": [
     "waygate.yaml",
+    "compose.override.yaml",
     ".env",
     "github-mcp.env",
     "mcp-secrets.env",
