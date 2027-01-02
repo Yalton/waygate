@@ -74,7 +74,7 @@ func (s *Store) CreateKey(nk NewKey) (*config.Config, string, error) {
 	if !keyNamePattern.MatchString(name) {
 		return nil, "", fmt.Errorf("key name %q must be 1-63 characters of a-z, 0-9, '-' or '_', starting with a letter or digit", nk.Name)
 	}
-	if (len(nk.AllowedRoles) == 0 && !nk.ListOnly) || len(nk.AllowedNamespaces) == 0 {
+	if len(nk.AllowedRoles) == 0 || len(nk.AllowedNamespaces) == 0 {
 		return nil, "", errors.New("allowed_roles and allowed_namespaces are required: an empty list would allow everything")
 	}
 	if err := (config.KeyScope{AllowedNamespaces: nk.AllowedNamespaces, AllowedTools: nk.AllowedTools}).Validate(); err != nil {

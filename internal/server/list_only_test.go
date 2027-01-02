@@ -94,9 +94,15 @@ func TestListOnlyKeyCanListToolsAndCallNothing(t *testing.T) {
 		return resp.StatusCode, string(raw)
 	}
 
-	// Create a list-only key through the admin API.
+	// Omitting allowed_roles is still rejected for list_only keys.
+	if code, out := do(http.MethodPost, "/api/v1/admin/keys", "admin-secret",
+		`{"name":"tool-checker","allowed_namespaces":["demo"],"allowed_tools":["demo__ping"],"list_only":true}`); code != http.StatusBadRequest {
+		t.Fatalf("create list-only key without allowed_roles: status=%d body=%s, want 400", code, out)
+	}
+
+	// Create a list-only key through the admin API with one role (list_only still refuses it).
 	code, out := do(http.MethodPost, "/api/v1/admin/keys", "admin-secret",
-		`{"name":"tool-checker","allowed_namespaces":["demo"],"allowed_tools":["demo__ping"],"list_only":true}`)
+		`{"name":"tool-checker","allowed_roles":["local-fast"],"allowed_namespaces":["demo"],"allowed_tools":["demo__ping"],"list_only":true}`)
 	if code != http.StatusCreated {
 		t.Fatalf("create list-only key: status=%d body=%s", code, out)
 	}
